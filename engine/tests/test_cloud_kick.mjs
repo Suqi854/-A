@@ -32,5 +32,9 @@ try{
   assert.equal(closed.dispatches,0);assert.match(closed.saved.msg,/1 小时/);
   const running=await kick([{...short,status:'in_progress',conclusion:null}]);
   assert.equal(running.dispatches,0);assert.match(running.saved.msg,/在运行/);
-  console.log('cloud kick: four failure states retry; successful short exit and live run avoid duplicate dispatch');
+  const cooling=await kick([{...short,conclusion:'failure',updated_at:'2026-11-11T07:05:00Z'}]);
+  assert.equal(cooling.dispatches,0);assert.match(cooling.saved.msg,/30 分钟内不重复启动/);
+  const killed=await kick([{...short,conclusion:'cancelled',updated_at:'2026-11-11T07:05:00Z'}]);
+  assert.equal(killed.dispatches,0);assert.match(killed.saved.msg,/被取消或超时/);
+  console.log('cloud kick: four failure states retry after cooldown; recent failure, successful short exit and live run avoid duplicate dispatch');
 }finally{globalThis.fetch=originalFetch;Date.now=originalNow;}

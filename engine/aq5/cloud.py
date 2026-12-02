@@ -383,6 +383,11 @@ def _unfinished(meta) -> bool:
                 and (meta.get("active") is not False or not meta.get("updated")))
 
 
+def _stale(meta) -> bool:
+    """锁着但心跳早已停止：云端运行被杀，等不到最终交接，下一次运行直接按最后心跳状态接手。"""
+    return _unfinished(meta) and _age(meta.get("heartbeat")) > STALE_LOCK
+
+
 def _reconcile_error(reason: str, waiting: bool = False) -> dict:
     STATE.update(error=reason, waiting=waiting)
     db.event("system", "云端交接未确认", reason, "warn")
@@ -405,8 +410,12 @@ def reconcile(max_wait: int = 330) -> dict:
             time.sleep(20)
             meta = remote_meta()
             STATE["remote"] = meta
-        confirmed_final = bool(meta and meta.get("owner") == "cloud" and not _unfinished(meta))
-        if _unfinished(meta) or (observed_unfinished and not confirmed_final):
+        stale = _stale(meta)
+        if stale:
+            STATE["waiting"] = False
+            db.event("system", "云端值守已失联", f"最后心跳 {meta.get('heartbeat')}，超过 {STALE_LOCK // 60} 分钟未交接，按最后心跳状态接回", "warn")
+        confirmed_final = bool(meta and meta.get("owner") == "cloud" and (not _unfinished(meta) or stale))
+        if not stale and (_unfinished(meta) or (observed_unfinished and not confirmed_final)):
             return _reconcile_error("云端最终状态尚未确认，需等待交接成功或人工核验后恢复。", waiting=True)
         res = {"pulled": False}
         if confirmed_final and (meta.get("updated") or "") > (cfg["last_sync"] or ""):
@@ -463,6 +472,8 @@ def status() -> dict:
 WORKFLOW = "aq5-cloud.yml"
 OFFLINE_CONFIRM = 3      # 连续 3 次（约 3 分钟）连不上电脑才接手：隧道偶尔抖一下不会两边同时交易
 GUARD_START, GUARD_END = 830, 1600
+STALE_LOCK = 900          # 云端每 5 分钟心跳；锁着但 15 分钟没心跳 = 运行已被杀（超时/取消），不是在交接
+EARLIEST_START = 800     # GitHub 定时触发常延迟数小时；08:00 之前被唤醒直接退出，不空等到开盘耗尽运行时限
 
 
 def dispatch_next(reason: str) -> bool:
@@ -486,7 +497,7 @@ def dispatch_next(reason: str) -> bool:
 
 def _guard_hours() -> bool:
     hm = now().hour * 100 + now().minute
-    return now().weekday() < 5 and hm < GUARD_END
+    return now().weekday() < 5 and EARLIEST_START <= hm < GUARD_END
 
 
 def run_cloud(max_minutes: int = 340) -> int:
@@ -537,7 +548,7 @@ def run_cloud(max_minutes: int = 340) -> int:
                     _take_over(sim, hf, scheduler)
                 except Exception as e:  # noqa: BLE001
                     STATE["error"] = "云端接管未确认"
-                    print(f"云端接管未确认（{type(e).__name__}），未开启自动任务。", flush=True)
+                    print(f"云端接管未确认（{type(e).__name__}：{_safe_git_error(e)}），未开启自动任务。", flush=True)
                     return 1
                 active, last_up = True, time.time()
             elif misses == 0 and int(time.time() - t0) % 1800 < 60:
@@ -578,8 +589,10 @@ def run_cloud(max_minutes: int = 340) -> int:
 def _take_over(sim, hf, scheduler) -> None:
     """电脑确认离线：导入电脑最后上传的状态，开始交易和发布。"""
     meta = remote_meta()
-    if not meta or _unfinished(meta):
+    if not meta or (_unfinished(meta) and not _stale(meta)):
         raise RuntimeError("上次云端状态未完成交接")
+    if _unfinished(meta):
+        print(f"上次云端值守已失联（最后心跳 {meta.get('heartbeat')}），按最后心跳状态接手。", flush=True)
     blob = read_remote_state(ref=meta.get("_state_commit"))
     if not blob or remote_meta() != meta:
         raise RuntimeError("远端状态缺失或已变化")

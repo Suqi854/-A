@@ -46,4 +46,46 @@ r = run([True, False, False, False, False, False, True], max_minutes=60)
 assert ("sched",) in r and ("hf",) in r and ("upload", True, False) in r, r
 assert r[-2] == ("upload", False, True) and r[-1] == ("dispatch", "交还后继续值守"), r
 print("接手并交还:", r)
+
+# 4 GitHub 把定时触发延迟到深夜：08:00 之前直接退出，不空等到开盘耗尽运行时限
+cloud.remote_meta = lambda: (_ for _ in ()).throw(AssertionError("夜间触发不应读取远端状态"))
+night = datetime(2026, 10, 28, 3, 16, tzinfo=CN_TZ)
+cloud.now = lambda: night
+assert cloud.run_cloud() == 0
+cloud.now = lambda: night.replace(hour=8, minute=15)
+assert cloud._guard_hours(), "08:15 的提前触发仍应等到 08:30"
+print("夜间触发直接退出: OK")
+
+# 5 云端运行被杀，锁（active=true）没释放：心跳超过 15 分钟 → 按最后心跳状态接手；心跳新鲜 → 仍拒绝
+from aq5 import sim  # noqa: E402
+cloud.now = lambda: datetime(2026, 10, 28, 10, 0, tzinfo=CN_TZ)
+cloud.db.event = lambda *a: log.append(("event", a[1]))  # 用例 3 结束时账本已冻结，只记录事件
+cloud.vault.set_many = lambda sec: log.append(("vault",))
+sim.ensure_accounts = lambda: None
+lock = {"owner": "cloud", "active": True, "updated": "2026-10-28 09:40:00", "_state_commit": "c"}
+cloud.remote_meta = lambda: {**lock, "heartbeat": "2026-10-28 09:58:00"}
+log.clear()
+try:
+    cloud._take_over(sim, hf, scheduler)
+    raise AssertionError("心跳新鲜的锁不应接手")
+except RuntimeError as e:
+    assert "未完成交接" in str(e), e
+assert ("sched",) not in log, log
+cloud.remote_meta = lambda: {**lock, "heartbeat": "2026-10-28 09:40:00"}
+log.clear()
+cloud._take_over(sim, hf, scheduler)
+assert ("sched",) in log and ("upload", True, False) in log, log
+print("陈旧锁自愈接手:", log)
+
+# 6 电脑端 reconcile：同样对陈旧锁自愈（导入前已有快照），新鲜锁仍报错
+cloud._cfg = lambda: {"enabled": True, "repo": "a/b", "last_sync": "2026-10-28 09:00:00", "remote": "", "relay": ""}
+cloud._key = lambda: "k"
+cloud.remote_meta = lambda: {**lock, "heartbeat": "2026-10-28 09:58:00"}
+fresh = cloud.reconcile()
+assert fresh.get("waiting") and "尚未确认" in fresh["error"], fresh
+cloud.remote_meta = lambda: {**lock, "heartbeat": "2026-10-28 09:40:00"}
+log.clear()
+healed = cloud.reconcile()
+assert healed.get("pulled") and not healed.get("error"), healed
+print("电脑端陈旧锁自愈:", healed)
 print("ALL OK")

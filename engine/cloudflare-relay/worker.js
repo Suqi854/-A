@@ -39,7 +39,8 @@ async function pages(url) {
 // —— 云端值守的可靠触发：GitHub 自己的定时任务经常延迟或不触发，改由这里（Cloudflare 定时任务，按分钟准时）
 // 交易日 08:15-15:50 每 5 分钟检查：GitHub 上没有云端值守在跑/排队，就启动一个（workflow_dispatch mode=run）。
 // 需要 Worker 密钥 GH_TOKEN：只授权仓库 Suqi854/-A 的 Actions 读写（fine-grained token），由 设置云端自动启动.cmd 写入。
-const REPO = "Suqi854/-A", WF = "aq5-cloud.yml";
+const REPO = "Suqi854/-A", WF = "aq5-cloud.yml", FAIL_COOLDOWN = 30 * 60e3;
+const conclusionName = c => c === "cancelled" ? "被取消或超时" : "失败";
 
 async function gh(env, path, init = {}) {
   return fetch("https://api.github.com/repos/" + REPO + path, { ...init, headers: { "User-Agent": "aq5-relay",
@@ -57,14 +58,17 @@ async function kickCloud(env, force = false) {
     else {
       const runs = (await r.json()).workflow_runs || [];
       const live = runs.find(x => x.status !== "completed");
+      const latest = runs.find(x => x.status === "completed");
       const today = bj.toISOString().slice(0, 10);
       // Only a successful short exit may indicate a closed day or absent state.
-      // Failed handoffs must remain eligible for the normal five-minute retry.
+      // A failed or killed run is retried after FAIL_COOLDOWN, not every five minutes (mail storm).
       const quick = runs.find(x => x.status === "completed" && x.conclusion === "success" && x.created_at.slice(0, 10) === new Date(Date.now()).toISOString().slice(0, 10)
         && (new Date(x.updated_at) - new Date(x.run_started_at)) < 180e3 && Date.now() - new Date(x.updated_at) < 3600e3
         && new Date(new Date(x.run_started_at).getTime() + 8 * 3600e3).getUTCHours() * 100 + new Date(new Date(x.run_started_at).getTime() + 8 * 3600e3).getUTCMinutes() >= 830);
       if (live) out = { ok: true, msg: `云端值守在运行（#${live.run_number} ${live.status}）` };
       else if (quick && !force) out = { ok: true, msg: `最近一次运行很快就结束了（#${quick.run_number}），1 小时内不重复启动` };
+      else if (latest && latest.conclusion !== "success" && Date.now() - new Date(latest.updated_at) < FAIL_COOLDOWN)
+        out = { ok: true, msg: `最近一次值守${conclusionName(latest.conclusion)}（#${latest.run_number}），${FAIL_COOLDOWN / 60e3} 分钟内不重复启动` };
       else {
         const d = await gh(env, `/actions/workflows/${WF}/dispatches`, { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ref: "main", inputs: { mode: "run" } }) });
