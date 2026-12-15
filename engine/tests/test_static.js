@@ -495,7 +495,7 @@ test('top tape contains domestic and overseas benchmark indices even with stocks
   const context=vm.createContext({STATIC:false,PHASE:{closed:['休市','muted']},S:{seen:new Set()},
     $:id=>els[id.slice(1)],esc:String,cls:()=>'',num:String,pct:String,updateBell(){}});
   const predicates=['domesticTapeIndex','overseasTapeIndex'].map(name=>source.match(new RegExp('^  const '+name+'.*$','m'))[0]);
-  vm.runInContext([...predicates,functionSource('header')].join('\n'),context);
+  vm.runInContext([...predicates,functionSource('sourceStamp'),functionSource('sourceTime'),functionSource('paintFeed'),functionSource('header')].join('\n'),context);
   const quote=(code,name)=>({code,name,price:10,pct:0});
   context.header({time:'2026-11-17 15:00:00',phase:'closed',
     indices:[quote('sh000016','上证50'),quote('sh600522','中天科技')],
@@ -644,4 +644,57 @@ test('historical fallback verifies actual encrypted bytes before displaying thei
   vm.runInContext(functionSource('unlockPrivate'),h.context);
   const {data}=await h.context.requestForecast('sh600000');assert.equal(data.analysis_fallback.previous_result_id,'good');assert.equal(data.structures['sh600000:day'].structures.klines.length,1);
   assert.equal(h.requests.filter(r=>r.url.includes('/result?')).length,3);
+});
+
+test('public feed distinguishes source age from heartbeat, including conservative relay fields', async () => {
+  let packet;
+  const h = harness({ relay: () => Response.json(packet) });
+  h.S.ov = relaySnapshot();
+  const update = async (status, age, stamp = '2026-10-28 10:02:09') => {
+    packet = relayPacket({ freshness:{status, quote_age_ms:age, quote_time:stamp} });
+    await h.context.pollLive();
+    h.context.paintFeed(h.context.displayOverview(h.S.ov));
+    return h.$('#phase').innerHTML;
+  };
+  assert.match(await update('fresh', 1000), /交易中/);
+  assert.match(h.$('#phase').className, /live/);
+  assert.match(await update('fresh', 3001), /延迟报价/);
+  assert.doesNotMatch(h.$('#phase').className, /live/);
+  assert.match(await update('partial', 1000), /部分报价/);
+  assert.doesNotMatch(h.$('#phase').className, /live/);
+  for (const status of ['unknown','clock_skew','stale','unexpected']) {
+    assert.match(await update(status, 100), /行情快照/);
+    assert.equal(h.context.activePublic(),null);
+    assert.ok(h.context.activeRelay());
+  }
+  assert.match(await update('fresh', 1000, '2026-10-28 10:01:00'), /行情快照/);
+  assert.match(await update('fresh', 1000, '2026-10-28 10:02:30'), /行情快照/);
+  assert.match(await update('fresh', null), /行情快照/);
+  assert.match(await update('fresh', 44999), /延迟报价/);
+  h.advance(2);
+  assert.equal(h.context.activePublic(), null);
+  assert.ok(h.context.activeRelay());
+});
+
+test('a mock overview cannot present trading phase as live; legacy relay age advances locally', async () => {
+  const h = harness({relay:()=>Response.json(relayPacket())});
+  h.S.ov = {...relaySnapshot(),mock:true};
+  await h.context.pollLive();
+  h.context.paintFeed(h.context.displayOverview(h.S.ov));
+  assert.match(h.$('#phase').innerHTML,/模拟行情/);
+  assert.doesNotMatch(h.$('#phase').className,/live/);
+  h.S.ov.mock=false;
+  h.advance(2001);
+  h.context.paintFeed(h.context.displayOverview(h.S.ov));
+  assert.match(h.$('#phase').innerHTML,/延迟报价/);
+});
+
+test('strict A research, admission status and formal items are independent', () => {
+  const h = harness();
+  const run = {items:[],research:{selection:{protocol:'strict-a-v1',mode:'observe',status:'insufficient',
+    tier_counts:{A:1},reason:'新规则的独立信号日或完整未来标签不足'}}};
+  assert.match(h.context.pickRunCaption(run),/仅观察.*证据不足.*研究 A 档强信号 1 只.*正式入选 0 只.*未来标签不足/);
+  Object.assign(run.research.selection,{mode:'top1',status:'passed',reason:'验证达标'});
+  run.items=[{code:'sh600000'}];
+  assert.match(h.context.pickRunCaption(run),/仅首名可入选.*验证通过.*正式入选 1 只/);
 });

@@ -172,8 +172,11 @@
   function pickRunCaption(run) {
     const items = run.items || [], policy = run.research?.selection;
     if (policy?.protocol === 'strict-a-v1') {
-      const count = policy.tier_counts?.A ?? 0;
-      return `强信号 ${count} 只 · 正式入选 ${items.length} 只 · ${policy.reason || '按本场验证结果筛选'}`;
+      const count = policy.tier_counts?.A ?? '待核';
+      const mode = {observe:'仅观察', top1:'仅首名可入选', all_a:'强 A 榜可入选'}[policy.mode];
+      const status = {insufficient:'证据不足', rejected:'验证未通过', passed:'验证通过'}[policy.status];
+      const gate = [mode, status].filter(Boolean).join(' / ');
+      return `${gate ? gate + ' · ' : ''}研究 A 档强信号 ${count} 只 · 正式入选 ${items.length} 只 · ${policy.reason || '按本场验证结果筛选'}`;
     }
     const counts = ['A', 'B', 'C'].map(t => `${t} 级 ${items.filter(p => p.tier === t).length} 只`);
     return items.some(p => p.tier) ? '历史分级榜 · ' + counts.join(' · ') : '历史选股记录';
@@ -483,7 +486,11 @@
       S.forecastSelection = selected;
     }
     S.page = p;
-    $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.p === p));
+    $$('#nav a').forEach(a => {
+      const on = a.dataset.p === p;
+      a.classList.toggle('on', on);
+      a.ariaCurrent = on ? 'page' : null;
+    });
     $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
     $('#main').scrollTop = 0;
     ({ mon: renderMon, pick: renderPick, anly: renderWatch, sim: renderSim, learn: renderLearn, bt: renderBt, log: renderLog, set: renderSet,
@@ -515,10 +522,13 @@
   $('#cmd').addEventListener('input', e => {
     clearTimeout(sugTimer);
     const v = e.target.value.trim();
-    if (!v) { $('#suggest').style.display = 'none'; return; }
+    const request = S.cmdSearch = {};
+    sugList = []; sugIdx = 0; drawSug();
+    if (!v) return;
     sugTimer = setTimeout(async () => {
-      try { sugList = await api('search?q=' + encodeURIComponent(v)); } catch { sugList = []; }
-      sugIdx = 0; drawSug();
+      const rows = await api('search?q=' + encodeURIComponent(v)).catch(() => []);
+      if (S.cmdSearch !== request || $('#cmd').value.trim() !== v || document.activeElement !== $('#cmd')) return;
+      sugList = rows; sugIdx = 0; drawSug();
     }, 150);
   });
   function drawSug() {
@@ -529,30 +539,66 @@
   }
   $('#suggest').addEventListener('mousedown', e => { const d = e.target.closest('[data-c]'); if (d) pickCode(d.dataset.c); });
   $('#cmd').addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown') { sugIdx = Math.min(sugList.length - 1, sugIdx + 1); drawSug(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { sugIdx = Math.max(0, sugIdx - 1); drawSug(); e.preventDefault(); }
     else if (e.key === 'Enter') {
       const v = e.target.value.trim().toUpperCase();
       const m = /^F([1-8])$/.exec(v);
       if (m) { go(PAGES[+m[1] - 1]); e.target.value = ''; return; }
-      if (sugList[sugIdx]) pickCode(sugList[sugIdx].code);
-      else if (/^(SH|SZ)?\d{6}$/.test(v)) pickCode(v.toLowerCase());
+      if (/^(SH|SZ)?\d{6}$/.test(v)) pickCode(v.toLowerCase());
+      else if (sugList[sugIdx]) pickCode(sugList[sugIdx].code);
+      else if (v) {
+        clearTimeout(sugTimer);
+        const request = S.cmdSearch = {};
+        api('search?q=' + encodeURIComponent(v)).then(rows => {
+          if (request !== S.cmdSearch || $('#cmd').value.trim().toUpperCase() !== v || document.activeElement !== $('#cmd')) return;
+          if (rows.length === 1) pickCode(rows[0].code);
+          else if (rows.length) { sugList = rows; sugIdx = 0; drawSug(); }
+          else toast('未匹配到股票，请输入六位代码', 1);
+        }).catch(() => { if (request === S.cmdSearch) toast('搜索暂不可用，可直接输入六位代码', 1); });
+      }
     }
   });
-  $('#cmd').addEventListener('blur', () => setTimeout(() => $('#suggest').style.display = 'none', 150));
+  $('#cmd').addEventListener('blur', () => {
+    S.cmdSearch = null; clearTimeout(sugTimer);
+    setTimeout(() => { if (document.activeElement !== $('#cmd')) $('#suggest').style.display = 'none'; }, 150);
+  });
   function pickCode(c) { $('#cmd').value = ''; $('#suggest').style.display = 'none'; $('#cmd').blur(); go('anly', normCode(c)); }
 
   // ------------------------------------------------------------------ 顶栏、跑马灯
   const domesticTapeIndex = code => /^(sh000|sz399)\d{3}$/.test(code || '');
   const overseasTapeIndex = code => /^(hkHSI|hkHSCEI|hkHSTECH|usIXIC|usDJI|usINX)$/i.test(code || '');
-  setInterval(() => { const d = new Date(); $('#clock').textContent = d.toTimeString().slice(0, 8); }, 500);
+  setInterval(() => {
+    $('#clock').textContent = new Date(Date.now() + 8 * 3600000).toISOString().slice(11, 19);
+    if (document.hidden || !S.ov) return;
+    if (STATIC && S.overlayShown && !activePublic()) paintLive();
+    else paintFeed(displayOverview(S.ov));
+  }, 1000);
+  $('#clock').title = '北京时间';
+  // A cached pre-upgrade document can still load the new script during rollout.
+  if ($('#feedPanel')) {
+    const toggleFeed = open => {
+      $('#feedPanel').hidden = !open;
+      $('#phase').setAttribute('aria-expanded', String(open));
+      if (open) paintFeed(displayOverview(S.ov || {}));
+    };
+    $('#phase').onclick = () => toggleFeed($('#feedPanel').hidden);
+    $('#feedClose').onclick = () => { toggleFeed(false); $('#phase').focus(); };
+    document.addEventListener('click', e => {
+      if (!$('#feedPanel').hidden && !e.target.closest('#feedPanel,#phase')) toggleFeed(false);
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') toggleFeed(false); });
+    $('#feedRefresh').onclick = async e => {
+      const button = e.currentTarget;
+      button.disabled = true; button.textContent = '读取中…';
+      try { await poll(); await pollLive(); }
+      finally { button.disabled = false; button.textContent = '重新读取'; paintFeed(displayOverview(S.ov || {})); }
+    };
+  }
   function header(ov) {
-    const snapshot = STATIC && !ov.live_quote_time;
-    const [t, c] = snapshot ? ['行情快照', 'muted'] : PHASE[ov.phase] || ['--', 'muted'];
-    const ph = $('#phase'); ph.className = 'phase ' + c + (!snapshot && (ov.phase === 'trading' || ov.phase === 'auction') ? ' live' : ''); ph.innerHTML = `<i></i>${t}`;
-    $('#mockTag').hidden = !ov.mock && !STATIC; if (STATIC) $('#mockTag').textContent = '云端版';
-    $('#lastUpd').textContent = ov.live_quote_time ? '中转报价 ' + sourceTime(ov.live_quote_time)
-      : STATIC ? '快照 ' + ov.time.slice(5, 16) : '更新 ' + ov.time.slice(11);
+    S.overlayShown = STATIC && !!ov.live_quote_time;
+    paintFeed(ov);
     const items = [...(ov.indices || []).filter(q => domesticTapeIndex(q.code)),
                    ...(ov.overseas || []).filter(q => overseasTapeIndex(q.code))];
     const html = items.map(q => `<span class="it" data-c="${q.code}"><b>${esc(q.name)}</b><span class="${cls(q.pct)}">${num(q.price)} ${pct(q.pct)}</span></span>`).join('');
@@ -627,7 +673,7 @@
       const ov = await api('overview');
       if (wasStatic !== STATIC || remote !== S.remote) return;
       const old = S.ov;
-      S.ov = ov;
+      S.ov = ov; S.overviewError = false;
       const shown = displayOverview(ov); header(shown);
       if (S.page === 'mon') { updateMon(shown); drawLive(); }
       if (STATIC && !S.priv && !S.unlocking) autoUnlock(ov);
@@ -640,7 +686,10 @@
         await renderSim();
       }
     } catch (e) {
-      if (wasStatic === STATIC && remote === S.remote) $('#lastUpd').textContent = STATIC ? '云端数据暂未更新' : '服务暂未更新';
+      if (wasStatic === STATIC && remote === S.remote) {
+        S.overviewError = true;
+        paintFeed(displayOverview(S.ov || {}));
+      }
     } finally { S.polling = false; }
   }
   function restartPoll() { clearInterval(S.timers.poll); const sec = STATIC ? +(lsGet('aq5_refresh') || 60) : 5; S.timers.poll = setInterval(() => { if (!document.hidden) poll(); }, sec * 1000); }
@@ -668,9 +717,58 @@
     const p = S.relayPacket;
     return p && p.relay === relayBase() && p.age_ms + Date.now() - p.loadedAt <= LIVE_AGE ? p : null;
   }
-  function activePublic() {
-    const p = activeRelay(), age = Date.now() - sourceStamp(p?.public?.quote_time);
-    return p && age >= -5000 && age <= LIVE_AGE ? p.public : null;
+  // Heartbeat age measures the transport only. Never substitute it for a provider timestamp.
+  function relayQuality() {
+    const p = activeRelay(), f = p?.freshness;
+    if (!p) return {status: S.relayPacket ? 'stale' : 'offline'};
+    const source = p.public?.quote_time;
+    const stamp = sourceStamp(source), oldest = f ? sourceStamp(f.quote_time) : stamp;
+    const clock = Date.now();
+    if (f && !['fresh','delayed','partial'].includes(f.status))
+      return {status: ['clock_skew','stale'].includes(f.status) ? f.status : 'unknown'};
+    if (!Number.isFinite(stamp) || !Number.isFinite(oldest) ||
+        (f && (!Number.isFinite(f.quote_age_ms) || f.quote_age_ms < 0))) return {status:'unknown'};
+    if (stamp > clock + 5000 || oldest > clock + 5000 || clock < p.loadedAt) return {status:'clock_skew'};
+    const age = Math.max(0, clock - Math.min(stamp, oldest), f ? f.quote_age_ms + clock - p.loadedAt : 0);
+    const status = age > LIVE_AGE ? 'stale' : f?.status === 'partial' ? 'partial'
+      : age > 3000 || f?.status === 'delayed' ? 'delayed' : 'fresh';
+    return {status, age, source: oldest < stamp ? f.quote_time : source, data: age <= LIVE_AGE ? p.public : null};
+  }
+  function activePublic() { return relayQuality().data || null; }
+  function paintFeed(ov) {
+    const q = STATIC ? relayQuality() : {}, phase = PHASE[ov.phase] || ['时段未知','muted'];
+    const overlay = STATIC && !!q.data && !!ov.live_quote_time;
+    const gap = q.status === 'delayed' || q.status === 'partial';
+    const snapshot = STATIC && !overlay, mock = !!ov.mock || !!q.data?.mock;
+    const state = !ov.time ? (S.overviewError ? '读取失败' : '待同步') : mock ? '模拟行情' : snapshot ? '行情快照'
+      : q.status === 'partial' ? '部分报价' : q.status === 'delayed' ? '延迟报价' : phase[0];
+    const active = !mock && !gap && !snapshot && !!ov.time && ['trading','auction','close_auction'].includes(ov.phase);
+    const ph = $('#phase');
+    ph.className = 'phase ' + (mock || gap ? 'amber' : snapshot ? 'muted' : phase[1]) + (active ? ' live' : '');
+    const mark = '<i></i>' + state;
+    if (ph.innerHTML !== mark) ph.innerHTML = mark;
+    $('#mockTag').hidden = !mock && !STATIC;
+    $('#mockTag').textContent = mock ? '模拟行情' : '云端版';
+    const seconds = ms => Number.isFinite(ms) ? (ms / 1000).toFixed(1) + ' 秒' : '未知';
+    const label = {fresh:'报价在 3 秒内', delayed:'报价超过 3 秒', partial:'部分时点未核实', stale:'已过期',
+      unknown:'时点未核实', clock_skew:'时间异常', offline:STATIC && relayBase() ? '暂无有效中转' : '未连接中转'}[q.status];
+    const detail = overlay ? '中转报价 ' + sourceTime(q.source) + ' · ' + seconds(q.age)
+      : STATIC ? '快照 ' + sourceTime(ov.time) : '更新 ' + sourceTime(ov.time);
+    $('#lastUpd').textContent = S.overviewError && !overlay ? (STATIC ? '云端数据暂未更新' : '服务暂未更新') : detail;
+    const panel = $('#feedPanel');
+    if (!panel || panel.hidden) return;
+    const packet = STATIC && activeRelay();
+    const rows = [['当前显示', state + (overlay ? ' · ' + phase[0] : '')],
+      [STATIC ? '公开快照生成' : '引擎更新时间', sourceTime(S.ov?.time || ov.time)]];
+    if (STATIC) {
+      rows.push(['中转状态',label],['最早可核报价',sourceTime(q.source || packet?.freshness?.quote_time || packet?.public?.quote_time)],
+        ['距源报价', seconds(q.age)],['距中转心跳',packet ? seconds(packet.age_ms + Date.now() - packet.loadedAt) : '未知']);
+    }
+    const note = S.overviewError ? '最近读取失败，未取得新快照。' : '';
+    const tip = !ov.time ? '暂无完整数据。' : mock ? '模拟数据，不是真实行情。' : snapshot ? '快照不是实时行情。' : overlay
+      ? '中转仅覆盖部分指数和选股报价，其他数据仍按各自时点显示。' : '交易时段不代表行情实时。';
+    $('#feedInfo').innerHTML = rows.map(([k,v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('') +
+      `<p>${esc(note + tip)}</p>`;
   }
   function livePrivate() {
     const p = activeRelay(), mini = S.livePrivate;
@@ -993,7 +1091,7 @@
     const pq = (STATIC ? ov.pick_quotes : S.pq) || {};
     if (!lr) mp.innerHTML = `<div class="empty">还没有选股记录<br><br>交易日 09:26 / 14:45 自动运行<br><br><button class="btn pri" onclick="location.hash='pick'">去手动选股</button></div>`;
     else mp.innerHTML = `<div class="row"><span class="chip a">${SESSION[lr.session] || lr.session}</span><span class="mono muted">${lr.date} ${lr.finished || ''}</span><span class="sp"></span><span class="mono muted">扫描${lr.scanned}·精评${lr.candidates}</span></div>
-        <div class="hint">${esc(pickRunCaption(lr))}</div>
+        <div data-nc class="hint">${esc(pickRunCaption(lr))}</div>
         ${lr.items.length ? `<table class="t" style="margin-top:6px"><tr><th>股票</th><th>评分</th><th class="hide-m">选出价</th><th>现价</th><th class="hide-m">涨幅</th><th>较选出</th><th>止损</th><th>目标</th></tr>${lr.items.map(p => { const q = quoteValues(pq[p.code], p.price, lr.finished ? lr.date + ' ' + lr.finished : '');
           const rel = v => v && p.price ? (v / p.price - 1) * 100 : null;
           return `<tr class="click" data-c="${p.code}"><td>${p.tier ? `<span class="tier t${p.tier}">${p.tier}</span>` : ''}${nameCell(p.name, p.code)}</td><td class="amber">${num(p.score, 1)}</td><td class="hide-m muted">${num(p.price)}</td>
@@ -1034,7 +1132,7 @@
     const times = st ? st.pick.times : ['09:26', '14:45'];
     $('#p-pick').innerHTML = `<div class="grid">
       ${panel('AUTO PICK <small>自动选股 · 宁缺毋滥</small>', `<div class="row"><span class="chip a">竞价选股 ${times[0]}</span><span class="chip a">尾盘选股 ${times[1]}</span>
-          <span class="hint">交易日自动运行：全主板扫描 → 10 维因子 + 12 种策略（含数学模型）精评 → 取综合分前 ${st ? st.pick.top_n || 10 : 10} 只 → 按门槛 ${st ? st.pick.min_score : 72} 分分为 A 重点 / B 关注 / C 观察 → AI自动盘按级别买入</span>
+          <span class="hint">研究分档不是正式入选。先看本场验证结果，再看候选；正式入选也不等于模拟成交。</span>
           <span class="sp"></span><button class="btn pri rw" id="runPick">▶ 立即选股</button></div><div id="pickProg"></div>`, { cls: 'c12', right: '<div class="seg" id="pkTab"><button data-t="res" class="on">选股结果</button><button data-t="trk">跟踪复盘</button></div>' })}
       <div class="c12 grid" id="pkRes" style="padding:0">${panel('RUNS <small>历史</small>', '<div id="runList" class="scroll" style="max-height:70vh"></div>', { cls: 'c3', np: true })}
       <div class="c9" id="runDetail"><div class="loading">载入</div></div>
@@ -1048,11 +1146,22 @@
     if (!STATIC) watchPick();
   }
   async function loadRuns(sel) {
-    const runs = await api('picks/runs?limit=40');
-    const el = $('#runList'); if (!el) return;
+    const token = S.runsRequest = {}, el = $('#runList');
+    const current = () => el && el === $('#runList') && S.runsRequest === token && S.page === 'pick';
+    let runs;
+    try { runs = await api('picks/runs?limit=40'); }
+    catch {
+      if (current()) {
+        el.innerHTML = '<button class="btn">重新读取</button>';
+        $('button', el).onclick = () => loadRuns(sel);
+        $('#runDetail').innerHTML = panel('RESULT', '<div class="empty">批次读取失败，不代表没有入选。</div>');
+      }
+      return;
+    }
+    if (!current()) return;
     loadResearchPreview(!STATIC || !!S.priv || !runs[0]?.research);
-    if (!runs.length) { el.innerHTML = '<div class="empty">暂无记录</div>'; $('#runDetail').innerHTML = panel('RESULT', '<div class="empty">点「立即选股」先跑一次看看<br><small>收盘后跑会用当天收盘数据</small></div>'); return; }
-    S.runs = runs; S.run = sel || runs[0].id;
+    if (!runs.length) { el.innerHTML = '<div class="empty">暂无记录</div>'; $('#runDetail').innerHTML = panel('RESULT', STATIC ? '<div class="empty">还没有已发布的批次</div>' : '<div class="empty">点「立即选股」先跑一次看看<br><small>收盘后跑会用当天收盘数据</small></div>'); return; }
+    S.runs = runs; S.run = runs.find(r => r.id === sel)?.id ?? runs[0].id;
     el.innerHTML = `<table class="t">${runs.map(r => `<tr class="click ${r.id === S.run ? 'bgup' : ''}" data-id="${r.id}"><td><div class="mono">${r.date.slice(5)} ${(r.started || '').slice(0, 5)}</div><div class="muted" style="font-size:11px">${SESSION[r.session] || r.session}</div></td>
       <td>${r.picks ? `<span class="chip a">${r.picks} 只</span>` : '<span class="chip">观望</span>'}</td></tr>`).join('')}</table>`;
     el.querySelectorAll('[data-id]').forEach(tr => tr.onclick = () => { S.run = +tr.dataset.id; loadRuns(S.run); });
@@ -1186,6 +1295,8 @@
     return info + `<div data-nc class="hint">${esc(r.baseline || '')} ${esc(r.limits || '')}</div>` + rows;
   }
   async function showRun(r) {
+    const request = S.runRequest = {};
+    const current = () => S.runRequest === request && S.run === r.id && S.page === 'pick';
     const m = r.market || {}, br = m.breadth || {}, rg = m.regime || {};
     const foldPicks = innerWidth <= 600;  // 手机默认折叠，只看结论；点开看说明
     const cards = r.items.map(p => {
@@ -1207,8 +1318,8 @@
     $('#runDetail').innerHTML = panel(`RESULT <small>${r.date} ${SESSION[r.session] || r.session} · ${r.started || ''}</small>`,
       `<div class="row hint mono" style="margin-bottom:10px"><span>扫描 <b class="amber">${r.scanned}</b></span><span>精评 <b class="amber">${r.candidates}</b></span><span>门槛 <b class="amber">${num(m.min_score, 0)}</b></span>
         <span>大盘 <b>${esc(rg.state || '--')}</b></span><span>上涨 <b class="up">${br.up ?? '--'}</b> / 下跌 <b class="down">${br.down ?? '--'}</b></span><span>涨停 <b class="up">${br.limit_up ?? '--'}</b></span></div>
-       <div class="row hint" style="margin-bottom:8px">${esc(pickRunCaption(r))}</div>
-       ${r.items.length ? `<div class="picks">${cards}</div>` : '<div class="nopick"><b>本场无正式入选</b><span class="hint">本次精评的股票可在候选表查看。</span></div>'}`, {}) +
+       <div class="run-verdict">${esc(pickRunCaption(r))}<div class="run-actions"></div></div>
+       ${r.items.length ? `<div class="picks">${cards}</div>` : '<div class="nopick"><b>本场无正式入选</b><span class="hint">可在下方查阅研究候选，不代表全市场没有机会。</span></div>'}`, {}) +
       `<div style="height:10px"></div>` + panel('AI <small>AI 解读这次选股</small>', '<div id="runAi"><div class="loading">载入</div></div>', { right: '<button class="btn sm rw" id="runAiGo">生成解读</button>' }) +
       `<div style="height:10px"></div>` + panel('CANDIDATES <small>候选前30（参考，不是推荐）</small>', '<div class="scroll" style="max-height:420px"><table class="t" id="candT"><tr><td class="loading">载入</td></tr></table></div>', { np: true });
     if (r.research) $('#runDetail').insertAdjacentHTML('beforeend', researchRun(r.research));
@@ -1216,7 +1327,7 @@
     $$('#runDetail .pick [data-tg]').forEach(b => b.onclick = e => { if (e.target.closest('[data-a], .star')) return; const c = b.closest('.pick'); const f = !c.classList.contains('fold');
       c.classList.toggle('fold', f); const t = c.querySelector('.pk-tg'); if (t) t.textContent = f ? '展开说明 ▾' : '收起 ▴'; });
     $$('#runDetail [data-b]').forEach(b => b.onclick = () => openOrder(JSON.parse(b.dataset.b)));
-    const showRunAi = n => { const el = $('#runAi'); if (el) el.innerHTML = n && n.content ? md(n.content) + `<div class="hint mono">${esc(n.created || '')}</div>` : `<div class="hint">${STATIC ? '这次还没有 AI 解读' : '还没有 AI 解读。配置了 AI 后，每次选股会自动生成；也可以点「生成解读」。'}</div>`; };
+    const showRunAi = n => { if (!current()) return; const el = $('#runAi'); if (el) el.innerHTML = n && n.content ? md(n.content) + `<div class="hint mono">${esc(n.created || '')}</div>` : `<div class="hint">${STATIC ? '这次还没有 AI 解读' : '还没有 AI 解读。配置了 AI 后，每次选股会自动生成；也可以点「生成解读」。'}</div>`; };
     if (STATIC) showRunAi(r.ai); else api('ai/run?id=' + r.id).then(showRunAi).catch(() => showRunAi(null));
     const rg2 = $('#runAiGo'); if (rg2) rg2.onclick = async () => { rg2.disabled = true; $('#runAi').innerHTML = '<div class="loading">AI 解读中</div>'; try { showRunAi(await api('ai/run', { id: r.id })); } catch (e) { $('#runAi').innerHTML = `<div class="up">${esc(e.message)}</div>`; } rg2.disabled = false; };
     const upd = async () => { const els = $$('#runDetail [data-lp]'); if (!els.length) return; try {
@@ -1226,12 +1337,72 @@
           $('.lps', e).textContent = pct(v.relative); $('.lps', e).className = 'lps ' + cls(v.relative);
           e.nextElementSibling.textContent = v.note; }); } catch { } };
     upd(); clearInterval(S.timers.lp); S.timers.lp = setInterval(() => { if (S.page !== 'pick') return clearInterval(S.timers.lp); if (!document.hidden) upd(); }, 5000);
-    const c = await api('picks/candidates?run=' + r.id);
-    const names = { breakout: '突破', pullback: '回踩', volume_start: '放量', oversold: '超跌', macd_cross: '金叉', accumulate: '吸筹', tail_strong: '尾强', auction_strong: '竞强' };
-    const cq = await api('quotes?codes=' + c.map(x => x.code).join(',')).catch(() => ({}));
+    let c;
+    try { c = await api('picks/candidates?run=' + r.id); }
+    catch {
+      if (current()) $('#candT').innerHTML = '<tr><td>候选读取失败，请重选批次。</td></tr>';
+      return;
+    }
+    if (!current()) return;
+    const names = { breakout:'突破', pullback:'回踩', volume_start:'放量', oversold:'超跌', macd_cross:'金叉',
+      accumulate:'吸筹形态', tail_strong:'尾盘强势', auction_strong:'竞价强势', auction_gap_hold:'竞价站上昨高',
+      auction_flat_volume:'竞价平开放量', close_new_high:'尾盘创新高', close_vwap:'尾盘回踩均价',
+      reg_lower:'回归通道低位', mean_revert:'均值回归', squeeze_break:'收敛突破', trend_quality:'趋势质量',
+      limit_pullback:'涨停回踩', pocket_pivot:'口袋支点', rs_high:'强势新高' };
     const qualified = r.research?.selection?.protocol === 'strict-a-v1';
-    $('#candT').innerHTML = `<tr><th>#</th><th class="l">股票</th>${qualified ? '<th>资格</th>' : ''}<th>评分</th><th>参考价</th><th>现价</th><th>涨幅</th><th class="l">信号</th></tr>` + c.map((x, i) => `<tr class="click" data-c="${x.code}"><td class="muted">${i + 1}</td><td class="l">${star(x.code, x.name)} ${nameCell(x.name, x.code)}</td>${qualified ? `<td>${esc(x.tier || '—')} · ${x.eligible ? '入选' : '观察'}</td>` : ''}<td class="${x.score >= m.min_score ? 'amber' : ''}">${num(x.score, 1)}</td><td class="muted">${num(x.price)}</td><td class="${cls((cq[x.code] || {}).pct)}">${num((cq[x.code] || {}).price)}</td><td class="${cls((cq[x.code] || {}).pct)}">${pct((cq[x.code] || {}).pct)}</td><td class="l">${x.strategies.map(s => `<span class="chip">${names[s] || s}</span>`).join(' ')}</td></tr>`).join('');
-    $$('#candT [data-c]').forEach(tr => tr.onclick = () => go('anly', tr.dataset.c));
+    const table = $('#candT'), formal = new Set(r.items.map(item => item.code));
+    const filters = {all: c, research: c.filter(x => x.tier === 'A'), formal: c.filter(x => formal.has(x.code))};
+    let selected = 'all', cq = {};
+    if (qualified) {
+      const toolbar = document.createElement('div');
+      toolbar.className = 'cand-filters';
+      toolbar.innerHTML = Object.entries({all:'表内全部', research:'研究 A 档', formal:'正式入选'}).map(([key, title]) =>
+        `<button class="btn" data-filter="${key}" aria-pressed="${key === selected}">${title} ${filters[key].length}</button>`).join('');
+      table.parentElement.before(toolbar);
+      if (filters.research.length) {
+        const link = document.createElement('button');
+        link.className = 'btn'; link.textContent = '查看表内研究 A 档 ›';
+        $('.run-actions', $('#runDetail')).append(link);
+        link.onclick = () => {
+          table.closest('.panel').classList.remove('fold');
+          const tab = $('[data-filter="research"]', toolbar);
+          tab.click(); tab.focus({preventScroll:true}); toolbar.scrollIntoView({block:'start'});
+        };
+      }
+      toolbar.onclick = e => {
+        const b = e.target.closest('button'); if (!b) return;
+        selected = b.dataset.filter;
+        $$('button', toolbar).forEach(el => el.setAttribute('aria-pressed', String(b === el)));
+        paintCandidates(); table.parentElement.scrollTop = 0;
+      };
+    }
+    function paintCandidates() {
+      const rows = filters[selected];
+      const titles = ['#','股票',...(qualified ? ['资格'] : []),'评分','参考价','最近报价','涨幅','信号'];
+      table.innerHTML = '<thead><tr>' + titles.map(t => `<th>${t}</th>`).join('') + '</tr></thead><tbody>' +
+        (rows.map(x => {
+          const q = cq[x.code], v = quoteValues(q);
+          const cell = (k,value,color = '') => `<td data-label="${k}" class="${color}">${value}</td>`;
+          return `<tr class="click" data-c="${esc(x.code)}">
+            ${cell('#',c.indexOf(x) + 1,'muted')}
+            ${cell('股票',star(x.code,x.name) + '<button class="cand-open">' + nameCell(x.name,x.code) + '</button>','l')}
+            ${qualified ? cell('资格',esc(x.tier || '—') + (formal.has(x.code) ? ' · 入选' : ' · 观察')) : ''}
+            ${cell('评分',num(x.score,1),x.score >= m.min_score ? 'amber' : '')}
+            ${cell('参考价',num(x.price),'muted')}
+            ${cell('最近报价',num(v.price) + '<small>' + esc(sourceTime(q?.quote_time || q?.time)) + '</small>',cls(v.change))}
+            ${cell('涨幅',pct(v.change),cls(v.change))}
+            ${cell('信号',(x.strategies || []).map(s => `<span class="chip">${esc(names[s] || s)}</span>`).join(' '),'l')}
+          </tr>`;
+        }).join('') || `<tr><td class="empty" colspan="${titles.length}">候选表中没有符合此筛选的记录</td></tr>`) + '</tbody>';
+      $$('[data-c]', table).forEach(tr => tr.onclick = e => {
+        if (!e.target.closest('.star')) go('anly',tr.dataset.c);
+      });
+    }
+    paintCandidates();
+    if (c.length) {
+      cq = await api('quotes?codes=' + c.map(x => x.code).join(',')).catch(() => ({}));
+      if (current() && table === $('#candT')) paintCandidates();
+    }
   }
   // ------------------------------------------------------------------ 选股跟踪复盘
   async function renderTrack() {
@@ -2452,4 +2623,8 @@
   }
   boot();
   S.timers.live = setInterval(pollLive, 3000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !STATIC || !S.ov) return;
+    paintLive(); pollLive(); poll();
+  });
 })();

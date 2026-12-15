@@ -5,6 +5,8 @@ description: 审查A股策略、参数与风险，分别验证全部机会的报
 
 # 策略与量化验证
 
+审查选股准入或模型时核[跨端核验](../aq-terminal/references/evidence-bridge.md)。按场次、规则范围、标签及版本分组，区分成熟信号日与样本行数；同日重跑不能当多个独立日期。经验分不作胜率，未成熟不算失败，资格通过不等收益已实现。
+
 先给当前首选方案、证据层级和决定性缺口，再说明触发、失效与备选。允许等待与持有不操作；优先简单基准与可解释规则。
 
 日内规则唯一入口是[日内决策框架](../ashare-position-t/references/intraday-decision-framework.md)；全部机会、快慢对照、报价与成交分账、跨日基线、事前冻结的观察期与复盘节奏统一按[验证流程](references/validation-protocol.md)。成交录入与归因用[交易复盘](../ashare-trade-review/SKILL.md)，不因验证问题强制全市场研究。

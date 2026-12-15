@@ -22,23 +22,28 @@
   <div class="logo"><b>AQ</b><span class="full">A-QUANT TERMINAL</span></div>
   <div class="cmd">
     <label>AQ&gt;</label>
-    <input id="cmd" autocomplete="off" spellcheck="false" placeholder="输入代码或名称，回车分析 · F1-F8 切换页面">
+    <input id="cmd" aria-label="搜索股票代码或名称" autocomplete="off" spellcheck="false" placeholder="输入代码或名称，回车分析 · F1-F8 切换页面">
     <div class="suggest" id="suggest"></div>
   </div>
   <div class="status">
     <span id="mockTag" class="tag-mock" hidden>模拟行情</span>
     <button id="bell" class="btn sm" title="大盘异动与消息" style="position:relative;font-size:15px;line-height:1;padding:3px 7px">🔔<i id="bellDot" hidden style="position:absolute;top:-3px;right:-3px;min-width:14px;height:14px;border-radius:7px;background:#e53935;color:#fff;font:600 10px/14px sans-serif;text-align:center;font-style:normal"></i></button>
-    <span id="phase" class="phase">--</span>
+    <button id="phase" class="phase muted" type="button" aria-controls="feedPanel" aria-expanded="false" title="查看行情来源和时点">读数中</button>
     <span class="hide-m muted" id="lastUpd"></span>
     <span class="clock" id="clock">--:--:--</span>
   </div>
+  <aside id="feedPanel" hidden aria-label="行情与连接">
+    <div class="row"><b>行情与连接</b><span class="sp"></span><button class="btn" id="feedClose" type="button">关闭</button></div>
+    <div id="feedInfo"></div>
+    <div class="row"><span class="hint">北京时间 · 不代表每只股票的时点</span><span class="sp"></span><button class="btn" id="feedRefresh" type="button">重新读取</button></div>
+  </aside>
 </header>
 <div id="tape"><div class="inner" id="tapeInner"></div></div>
 <nav id="nav">
   <a href="#mon" data-p="mon"><span class="k">F1</span><span class="e">MON</span>监控</a>
   <a href="#pick" data-p="pick"><span class="k">F2</span><span class="e">PICK</span>选股<i class="badge" id="pickBadge" hidden></i></a>
   <a href="#anly" data-p="anly"><span class="k">F3</span><span class="e">WATCH</span>自选</a>
-  <a href="#forecast" data-p="forecast"><span class="e">STOCK</span>个股分析</a>
+  <a href="#forecast" data-p="forecast"><span class="e">STOCK</span><span>个股<span class="nav-tail">分析</span></span></a>
   <a href="#sim" data-p="sim"><span class="k">F4</span><span class="e">SIM</span>模拟盘</a>
   <a href="#learn" data-p="learn"><span class="k">F5</span><span class="e">LEARN</span>迭代</a>
   <a href="#bt" data-p="bt"><span class="k">F6</span><span class="e">BT</span>回测</a>

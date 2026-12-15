@@ -1,3 +1,4 @@
+import { dispatchState } from './dispatch-response.js';
 // Independent whole-market research lifecycle. No account state or trading duty changes.
 const ROOT='/__aq5/research/', WORKFLOW='aq5-full-research.yml';
 const ACTIVE=new Set(['queued','running','checkpoint']);
@@ -97,7 +98,9 @@ export async function fullResearchFetch(req,ctx,env){
       const queued={build_id:token,phase:'queued',requested_at:new Date(now).toISOString(),updated_at:new Date(now).toISOString(),stage:'universe',completed:0,total:0};
       await ctx.storage.transaction(async tx=>{if((await tx.get('start-reservation'))?.token!==token)throw Error('start_lease_lost');await tx.put('build',queued);await tx.delete('start-reservation');});
       const dispatch=await github(env,'/dispatches',{method:'POST',body:JSON.stringify({ref:'main',inputs:{build_id:token}})});
-      if(dispatch.status!==204){
+      const receipt=await dispatchState(dispatch);
+      if(receipt==='unknown')throw Error('dispatch_unconfirmed');
+      if(receipt==='rejected'){
         await ctx.storage.transaction(async tx=>{const row=await tx.get('build');if(row?.build_id===token&&row.phase==='queued')await tx.put('build',{...row,phase:'error',reason:'GitHub启动被拒绝',updated_at:new Date().toISOString()});});
         return error('全市场研究启动失败',503);
       }

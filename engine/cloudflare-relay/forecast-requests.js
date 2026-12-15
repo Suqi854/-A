@@ -1,3 +1,4 @@
+import { dispatchState } from './dispatch-response.js';
 // Authenticated, bounded requests; analysis results remain encrypted end-to-end.
 const ROOT = '/__aq5/forecast/';
 const TTL = 60 * 60 * 1000, LEASE = 10 * 60 * 1000, CHUNK = 64 * 1024;
@@ -61,13 +62,13 @@ async function cleanup(tx,now) {
   return rows;
 }
 async function dispatch(env,id) {
-  if(!env.GH_TOKEN)return false;
+  if(!env.GH_TOKEN)return 'rejected';
   try {
     const response=await fetch('https://api.github.com/repos/Suqi854/-A/actions/workflows/aq5-forecast-request.yml/dispatches',{
       method:'POST',headers:{'User-Agent':'aq5-relay','Accept':'application/vnd.github+json','Content-Type':'application/json',
         'Authorization':'Bearer '+String(env.GH_TOKEN).trim()},body:JSON.stringify({ref:'main',inputs:{request_id:id}}),signal:AbortSignal.timeout(10000)});
-    return response.status===204;
-  } catch {return false;}
+    return await dispatchState(response);
+  } catch {return 'unknown';}
 }
 export async function forecastRoute(req,env) {
   const url=new URL(req.url);if(!url.pathname.startsWith(ROOT))return null;
@@ -113,7 +114,13 @@ export async function forecastFetch(req,ctx,env) {
       await tx.put('request:'+row.id,row);needsDispatch=true;
     });
     if(limited)return failure('云端分析任务较多，请稍后再试',429);
-    if(needsDispatch&&!await dispatch(env,row.id)) {
+    const receipt=needsDispatch ? await dispatch(env,row.id) : null;
+    if(receipt==='unknown') {
+      // Keep the original ID valid for polling and deduplication, including
+      // when the worker already claimed this request during a network timeout.
+      return reply({...await status(row,ctx.storage,now),dispatch:'unconfirmed'});
+    }
+    if(receipt==='rejected') {
       await ctx.storage.transaction(async tx=>{
         const current=await tx.get('request:'+row.id);
         if(current?.status==='queued'){row={...current,status:'error',message:'云端分析启动失败，请稍后重新提交',updated:Date.now()};await tx.put('request:'+row.id,row);}

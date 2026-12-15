@@ -15,8 +15,10 @@ function publicOnly(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('public data required');
   const allowed = new Set(['time', 'phase', 'version', 'pick_quotes', 'indices', 'quote_time']);
   if (Object.keys(p).some(k => !allowed.has(k))) throw new Error('unapproved public field');
+  if ((p.pick_quotes != null && (typeof p.pick_quotes !== 'object' || Array.isArray(p.pick_quotes))) ||
+      (p.indices != null && !Array.isArray(p.indices))) throw new Error('invalid quote containers');
   const quote = q => {
-    if (!q || typeof q !== 'object' || Object.keys(q).some(k => !['code', 'name', 'price', 'pct', 'time', 'chg', 'amount'].includes(k))) throw new Error('invalid public quote');
+    if (!q || typeof q !== 'object' || Array.isArray(q) || Object.keys(q).some(k => !['code', 'name', 'price', 'pct', 'time', 'chg', 'amount'].includes(k))) throw new Error('invalid public quote');
     for (const key of ['price', 'pct', 'chg', 'amount']) if (q[key] != null && !Number.isFinite(q[key])) throw new Error('invalid numeric quote');
   };
   for (const q of Object.values(p.pick_quotes || {})) quote(q);
@@ -24,6 +26,53 @@ function publicOnly(p) {
   if (Object.keys(p.pick_quotes || {}).length > 40 || (p.indices || []).length > 12) throw new Error('quote limit');
   return p;
 }
+// Quote time is independent of the transport heartbeat. Never infer it from
+// snapshot.time, sent_at, received_at, the current date or a browser timezone.
+const BJ = 8 * 3600_000;
+const displayStamp = ms => new Date(ms + BJ).toISOString().slice(0, 19).replace('T', ' ');
+function sourceMillis(value) {
+  if (typeof value !== 'string') return null;
+  const stamp = value.trim().replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3T$4:$5:$6');
+  const match = stamp.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?$/);
+  if (!match) return null;
+  const local = match[1] + 'T' + match[2];
+  const calendar = Date.parse(local + 'Z');
+  // Date.parse alone silently normalizes dates such as February 30.
+  if (!Number.isFinite(calendar) || new Date(calendar).toISOString().slice(0, 19) !== local) return null;
+  const result = Date.parse(local + (match[3] || '') + (match[4] || '+08:00'));
+  return Number.isFinite(result) ? result : null;
+}
+
+export function quoteFreshness(snapshot, now) {
+  const rows = [...Object.values(snapshot.pick_quotes || {}), ...(snapshot.indices || [])];
+  const stamps = [];
+  let missing = 0, future = 0, noPrice = 0;
+  for (const q of rows) {
+    const ms = sourceMillis(q.time);
+    if (ms === null) missing++;
+    else if (ms > now) future++;
+    else stamps.push(ms);
+    if (!Number.isFinite(q.price) || q.price <= 0) noPrice++;
+  }
+  const aggregate = sourceMillis(snapshot.quote_time);
+  // A summary cannot supply missing evidence for any individual quote.
+  // An older summary is conservative; an optimistic one cannot hide a stale row.
+  const valid = stamps.length;
+  if (aggregate !== null && aggregate > now) future++;
+  else if (valid && aggregate !== null) stamps.push(aggregate);
+  const oldest = valid ? Math.min(...stamps) : null;
+  const age = oldest === null ? null : now - oldest;
+  const [status, reason] = future ? ['clock_skew', 'future_source_time']
+    : !valid ? ['unknown', rows.length ? 'missing_source_time' : 'no_quotes']
+    : age > 45000 ? ['stale', 'oldest_source_over_45s']
+    : missing || noPrice ? ['partial', missing ? 'missing_source_time' : 'missing_price']
+    : age > 3000 ? ['delayed', 'oldest_source_over_3s']
+    : ['fresh', 'all_sources_within_3s'];
+  return { status, reason, quote_time: oldest === null ? null : displayStamp(oldest),
+    quote_age_ms: age, source_count: rows.length, valid_time_count: valid,
+    missing_time_count: missing, missing_price_count: noPrice, evaluated_at: now };
+}
+
 export async function liveRoute(req, env) {
   const url = new URL(req.url);
   if (!['/__aq5/live', '/__aq5/live/private.enc'].includes(url.pathname)) return null;
@@ -60,16 +109,17 @@ export class LiveSnapshot {
         if (digest !== body.private_pack_sha256) throw new Error('package digest');
       } catch { return reply({ error: 'invalid encrypted snapshot' }, 400); }
       const received = Date.now();
-      let accepted = false;
-      await this.ctx.storage.transaction(async tx => {
+      const accepted = await this.ctx.storage.transaction(async tx => {
         const old = await tx.get('snapshot');
-        if (old && (body.sent_at < old.sent_at || (body.stream_id === old.stream_id && body.sequence <= old.sequence))) return;
-        await tx.put('snapshot', { ...body, received_at: received }); accepted = true;
+        if (old && (body.sent_at < old.sent_at || (body.stream_id === old.stream_id && body.sequence <= old.sequence))) return false;
+        await tx.put('snapshot', { ...body, received_at: received }); return true;
       });
       return reply({ ok: accepted, received_at: received }, accepted ? 200 : 409);
     }
     const data = await this.ctx.storage.get('snapshot');
-    const age = data ? Date.now() - data.received_at : null;
+    const now = Date.now();
+    const age = data ? now - data.received_at : null;
+    if (data && (!Number.isFinite(age) || age < 0)) return reply({ available: false, age_ms: null, reason: 'invalid heartbeat time' });
     if (!data || age > 45000) return reply({ available: false, age_ms: age, reason: data ? 'publisher heartbeat expired' : 'no live publisher' });
     if (url.pathname.endsWith('/private.enc')) {
       if (url.searchParams.get('v') !== data.private_pack_sha256) return reply({ error: 'snapshot changed' }, 409);
@@ -77,6 +127,7 @@ export class LiveSnapshot {
     }
     return reply({ available: true, schema: 1, stream_id: data.stream_id, sequence: data.sequence, role: data.role,
       sent_at: data.sent_at, received_at: data.received_at, age_ms: age, public: data.public,
+      freshness: quoteFreshness(data.public, now),
       private_pack_sha256: data.private_pack_sha256 });
   }
 }

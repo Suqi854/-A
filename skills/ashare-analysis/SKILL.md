@@ -5,6 +5,8 @@ description: 综合分析中国A股行情、量价、趋势、大盘行业与消
 
 # A股分析与决策路由
 
+遇到 AQ5 网页、中继、插件或本地结果不一致，先按[跨端核验](../aq-terminal/references/evidence-bridge.md)辨别是不同时间、范围、模型还是同批冲突。直接回答“到何时、哪一端能证明什么、哪些不能用”，不要混成一个信号。
+
 先用一两句回答“目前首选什么、为什么”。没有已确认目标时默认关注数周波段；本次或已有日内做T/调仓目标优先并持续复用，不每轮重置成波段。依问题处理行业选股、量化验证等，不强制走完所有技能。等待、继续持有、减少操作也可以是首选。
 
 本包提供分析流程；行情、账本、提醒和同步能力须运行时发现并验证，不能因技能升级宣称接通。先读共享[数据规范](references/data-coverage.md)与本题相关部分；只读对应专门材料。
@@ -17,7 +19,7 @@ description: 综合分析中国A股行情、量价、趋势、大盘行业与消
 | 分时量价、日周趋势、突破或进出条件 | [量价与趋势](references/price-action.md) |
 | 大盘、行业、单项消息或个股次日预案 | [大盘与信息](references/market-and-news.md) |
 | 全市场盘前简报、晚间复盘、早晚报及逐只持仓预案 | [会话简报](../ashare-session-briefing/SKILL.md) |
-| 持仓做T、回补、临时增減仓 | [持仓与做T](../ashare-position-t/SKILL.md) |
+| 持仓做T、回补、临时增减仓 | [持仓与做T](../ashare-position-t/SKILL.md) |
 | 行业龙头、自选或固定波段候选 | [波段与行业筛选](../ashare-swing-screen/SKILL.md) |
 | 商业模式、财报、估值或经营龙头证据 | [基本面研究](../ashare-fundamental-research/SKILL.md) |
 | 策略、回测、参数、组合风险或新方法 | [策略验证](../ashare-strategy-validation/SKILL.md) |

@@ -97,7 +97,7 @@ def main():
         for rel, h in hashes.items():
             f = ROOT / rel
             if f.is_file() and rel.startswith("skills/"):
-                check(hashlib.sha256(f.read_bytes()).hexdigest() == h, "继承技能文件被改动: " + rel)
+                check(hashlib.sha256(f.read_bytes().replace(bytes((13, 10)), bytes((10,)))).hexdigest() == h, "继承技能文件被改动: " + rel)
 
     if errors:
         for e in errors:

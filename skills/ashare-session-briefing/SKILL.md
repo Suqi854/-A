@@ -5,6 +5,8 @@ description: 为当前本人会话制作A股盘前简报或晚间市场复盘，
 
 # 早晚会话简报
 
+合并行情、AQ5 终端或跨日数据时按[跨端核验](../aq-terminal/references/evidence-bridge.md)核截止。主板延迟截面不代表全 A，尾盘批次不等收盘，早报不可引用截止后竞价；未完成场次、数据缺失、仅观察和正式空榜分别说明。
+
 先回答市场与每只持仓当前最值得采取的方向及理由。给一个有证据的主判断、转强/转弱触发与反证；等待、继续持有或减少操作可以是首选。不要用新闻堆砌、固定乐观/中性/悲观三情景或无依据的概率替代判断。
 
 本技能是分析流程，不是调度器。首次运行及运行状态变化时读[本机接入](references/local-runtime.md)；准备报告时读[报告与预测合同](references/report-contract.md)；采集与各方动作核查读[来源与各方证据](references/sources-and-actors.md)。其余数据口径复用[共享数据规范](../ashare-analysis/references/data-coverage.md)。

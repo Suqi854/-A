@@ -11,7 +11,7 @@
       "name": "ashare-analysis-companion",
       "source": "./",
       "description": "多因子选股、交易计划、主力行为、模拟盘与自我迭代；读取公开数据可在手机使用",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "category": "finance"
     }
   ]
