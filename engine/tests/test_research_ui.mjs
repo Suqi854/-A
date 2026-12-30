@@ -40,3 +40,20 @@ test('source failure cannot silently serve an older bundled script',async t=>{
  const original=globalThis.fetch;t.after(()=>globalThis.fetch=original);globalThis.fetch=async()=>new Response('missing',{status:404});
  assert.equal((await researchUiRoute(new Request('https://example.test/js/app.js'))).status,503);
 });
+
+test('shadow viewer route is static-only with no ledger or receipt endpoints',async t=>{
+ const orig=globalThis.fetch,commit='b'.repeat(40);
+ t.after(()=>{globalThis.fetch=orig;});
+ globalThis.fetch=async(url,opt)=>{
+   assert.equal(url,'https://raw.githubusercontent.com/Suqi854/-A/'+commit+'/engine/web/screen.html');
+   return new Response(opt.method==='HEAD'?null:'offline viewer');
+ };
+ const read=(p,method='GET')=>researchUiRoute(new Request('https://relay.invalid'+p,{method}),{AQ5_UI_COMMIT:commit});
+ const page=await read('/screen.html');
+ assert.equal(page.headers.get('x-aq5-release'),commit);
+ assert.match(page.headers.get('content-type'),/text\/html/);
+ assert.equal(await page.text(),'offline viewer');
+ assert.equal(await (await read('/screen.html','HEAD')).text(),'');
+ for(const p of ['/shadow.sqlite','/result.json','/api/screen'])assert.equal(await read(p),null);
+ assert.equal(await read('/screen.html','POST'),null);
+});

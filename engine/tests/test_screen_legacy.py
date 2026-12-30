@@ -13,6 +13,17 @@ class Legacy(unittest.TestCase):
             r=backtest.run('600000','fixture')
         self.assertEqual(r['n'],0)
         self.assertEqual(r['unresolved_t1'],['119'])
+    def test_page_export_only(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from aq5 import publisher
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            publisher._site(root)
+            self.assertIn('href="screen.html"',(root/'index.html').read_text('utf8'))
+            self.assertEqual((root/'screen.html').read_bytes(),(publisher.WEB/'screen.html').read_bytes())
+            self.assertFalse((root/'data').exists())
+            self.assertFalse(list(root.rglob('*.sqlite')))
     def test_block(self):
         p=dict(protocol='strict-a-v1',quality_blocked=True,mode='observe',status='insufficient')
         r=dict(research=dict(selection=p),items=[],picks=0)

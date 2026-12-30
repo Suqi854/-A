@@ -2,6 +2,7 @@
 export const RESEARCH_UI_COMMIT='123d1704a1f26863212df071eca4e58fa1306d65';
 const JS='application/javascript; charset=utf-8',CSS='text/css; charset=utf-8';
 const WEB=new Map([
+  ['/screen.html','text/html; charset=utf-8'],
   ['/index.html','text/html; charset=utf-8'],['/icon.svg','image/svg+xml'],['/manifest.json','application/manifest+json'],
   ['/css/app.css',CSS],['/css/themes.css',CSS],['/css/mobile.css',CSS],
   ['/js/static.js',JS],['/js/app.js',JS],['/js/charts.js',JS],['/js/lite.js',JS],['/js/forecast.js',JS],
