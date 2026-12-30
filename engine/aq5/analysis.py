@@ -171,7 +171,7 @@ def analyze(code: str, *, published_breadth=None) -> dict:
     if e["dev20"] > 15:
         risks.append(f"股价高出20日线 {e['dev20']:.0f}%，乖离过大，回调概率上升")
     if mf["tone"] == "down":
-        risks.append("主力资金" + mf["label"])
+        risks.append("量价假设，身份未证实 " + mf["label"])
     try:
         from . import sectors
         sec = None if scoped else sectors.of_stock(code)

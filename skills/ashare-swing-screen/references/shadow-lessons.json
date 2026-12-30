@@ -1,0 +1,77 @@
+{
+  "schema": "shadow-lessons-v1",
+  "use": "prospective_only",
+  "not_for_ranking": true,
+  "records": [
+    {
+      "id": "L01",
+      "symbol": "002119",
+      "as_of": "2026-12-21",
+      "evidence": "日线收盘后可核。上限附近开盘后收23.10，区间位置约37%，量比2.74。",
+      "counterexample": "12月23日有二次拉升，单根冲高回落不能确认出货。",
+      "next": "按同窗行业及核心股分组检验巨量后对前高的收复，盘中截面独立。",
+      "source": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz002119,day,2026-01-01,2026-12-21,320,",
+      "status": "hypothesis"
+    },
+    {
+      "id": "L02",
+      "symbol": "001230",
+      "as_of": "2026-12-23",
+      "evidence": "12月15日量比5.62，高16.44，收最低14.59。23日缩量未消除前高压力。",
+      "counterexample": "缩量可能伴随抛压减轻，也可能缺少买盘。",
+      "next": "记录强势修复和继续走弱两类样本，比较重回原高前后的超额。",
+      "source": "https://data.eastmoney.com/notices/detail/001230/AN202612141832702497.html",
+      "status": "hypothesis"
+    },
+    {
+      "id": "L03",
+      "symbol": "002248",
+      "as_of": "2026-12-25",
+      "evidence": "22日量比2.32，最高11.52，最低与收盘均为10.36。25日反弹仍低于该高点。",
+      "counterexample": "原固定趋势条件可同时满足，不能仅凭筛出判为延续。",
+      "next": "跟踪冲高收最低后新高及失效先后，保留未入选样本。",
+      "source": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sz002248,day,2026-01-01,2026-12-25,320,",
+      "status": "hypothesis"
+    },
+    {
+      "id": "L04",
+      "symbol": "002376",
+      "as_of": "2026-12-23",
+      "evidence": "5.78低于中长均线，收盘位置约17%。",
+      "counterexample": "后续短暂越过短均线可能产生正向波动。",
+      "next": "用收盘与盘中触及两套标签，对照行业同步和流动性。",
+      "source": "https://data.eastmoney.com/notices/detail/002376/AN202612111832622812.html",
+      "status": "hypothesis"
+    },
+    {
+      "id": "L05",
+      "symbol": "301538",
+      "as_of": "2026-12-28",
+      "evidence": "17时39分公告显示拟以有限合伙人认缴2500万元，占基金目标12.5%。",
+      "counterexample": "投资有长期选择价值，未能证明当期订单、利润。",
+      "next": "跟踪实际出资、项目落地及客户合同，按公告版本独立。",
+      "source": "https://data.eastmoney.com/notices/detail/301538/AN202612281833224492.html",
+      "status": "hypothesis"
+    },
+    {
+      "id": "L06",
+      "symbol": "002474",
+      "as_of": "2026-12-28",
+      "evidence": "公司初步统计网络安全业务占前三季度收入不超过1%。",
+      "counterexample": "价格可能在弱业务关联下继续走强，短期上涨不证实业绩。",
+      "next": "单列叙事动量对照，检验漏选代价，禁止反向补录。",
+      "source": "https://data.eastmoney.com/notices/detail/002474/AN202612281833225296.html",
+      "status": "hypothesis"
+    },
+    {
+      "id": "L07",
+      "symbol": "002058",
+      "as_of": "2026-12-25",
+      "evidence": "趋势延续条件与长上影可同时出现，控股比例不能替代业务拆分。",
+      "counterexample": "现有业务贡献和技术商业化阶段有别。",
+      "next": "分产品验证收入、利润、客户及估值，次日盘中不引用未完日线。",
+      "source": "https://data.eastmoney.com/notices/detail/002058/AN202612171832834805.html",
+      "status": "hypothesis"
+    }
+  ]
+}

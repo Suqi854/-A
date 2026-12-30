@@ -5,6 +5,10 @@ description: "在有命令行和网络的环境（Claude Code、Codex、本机�
 
 # A量化引擎（本插件内置）
 
+## 候选执行检查　selection-rc.1
+
+在 engine 目录执行 `python -B -m aq5.cli evidence request.json --ledger shadow.sqlite`。该命令只读输入并写指定影子库，按[影子执行契约](../ashare-swing-screen/references/shadow-review.md)检查。不要调用 pick、发布、训练或模拟交易来代替。选股只在实际执行后引用回执。独立列出已用技能、接口、来源、截止、规则版本、证券池、覆盖和逐项通过、失败、未知。观察、人工、正式、失效、真实成交分开。证据不足或没有合格标的时答“暂无合适标的”。
+
 引擎代码在插件目录的 `engine/` 下，只用 Python 3.10+ 标准库，不需要安装任何依赖。行情来自腾讯财经和东方财富的公开网页接口，需要能访问 `qt.gtimg.cn`、`web.ifzq.gtimg.cn`、`push2.eastmoney.com` 和 `push2his.eastmoney.com`。若行情源不可用，先说明数据缺口；可用 [aq-terminal](../aq-terminal/SKILL.md) 读取已发布旧快照，但不能称作现场重算。
 
 ## 命令

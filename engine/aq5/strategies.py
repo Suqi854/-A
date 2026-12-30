@@ -1,4 +1,4 @@
-"""策略库：每个策略都是一条可解释的买点规则。返回置信度 0~1 和触发理由。
+"""策略库：每个策略都是一条可解释的观察规则。返回经验分 0~1 和触发理由。
 
 策略的实战胜率会被 learn.py 统计，并据此调整各策略在综合评分中的权重。
 """
@@ -74,7 +74,7 @@ def s_accumulate(rows, ind, live, session):
     m5 = e.get("main5")
     if m5 is not None and m5 > 3 and abs(e["r20"]) < 8 and e["atrp"] < 5:
         return 0.5 + min(0.3, (m5 - 3) * 0.05), (f"近5日主力平均净流入占比 {m5:.1f}%，但股价20日只变动 {e['r20']:.1f}%，"
-                                                  f"疑似主力悄悄吸筹")
+                                                  f"可能有承接，也可能为换手，不能确认资金身份")
     return None
 
 
@@ -100,7 +100,7 @@ def s_auction_strong(rows, ind, live, session):
     m20 = _g(ind["ma20"])
     if 1 <= gap <= 5 and vr >= 3 and m20 and pv >= m20:
         return 0.55 + min(0.3, (vr - 3) * 0.03), (f"竞价高开 {gap:.1f}%，竞价量比 {vr:.1f} 明显放大，且昨收在20日线之上，"
-                                                  f"资金抢筹意愿强")
+                                                  f"开盘相对活跃，买方身份和后续承接未证实")
     return None
 
 

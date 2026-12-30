@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>选股回执 · 独立复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f4;color:#112e34;font:15px/1.65 system-ui,'Microsoft YaHei',sans-serif}
+main{max-width:1020px;margin:4vh auto;padding:0 20px}header{background:#123b41;color:white;padding:28px 32px;border-radius:15px}
+h1{font-size:30px;margin:.3em 0}h2{font-size:21px;margin:.5em 0}header p{color:#c7e5e1}
+input{max-width:100%;padding:8px 0}input::file-selector-button,select{background:#ddf4e7;border:1px solid #82c3b6;border-radius:8px;color:#124e44;padding:.65em 1.2em;cursor:pointer}
+section,details{background:white;border:1px solid #d6dfdc;padding:16px 22px;border-radius:12px;margin:12px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:600}small{letter-spacing:.06em}p{margin:.6em 0}pre{white-space:pre-wrap;font:13px/1.65 ui-monospace,monospace;color:#315962}
+#msg{font-weight:700;color:#8d381e}details[open]{border-left:4px solid #14756c}
+</style></head><body><main>
+<header><small>独立复核　/　影子研究</small><h1>选股证据回执</h1>
+<p>从本机读取 screen-result-v1 文件。离线显示冻结时点，无法证明文件真伪或当前仍有效。失效与续评请另查台账。</p>
+<input type="file" id="file" accept=".json,application/json" aria-label="打开回执"></header>
+<p id="msg" role="status">等待读取回执。该页不会连接交易或云服务。</p>
+<div id="info"></div><label>查看策略　<select id="lane"><option value="A">A　主升前潜伏</option><option value="B">B　突破确认</option><option value="C">C　风口预期差</option></select></label>
+<div id="results"></div></main><script>
+'use strict';
+const $=id=>document.getElementById(id), labels={CANDIDATE:'影子候选',RESEARCH:'研究池',WAIT:'待触发',EXCLUDED:'剔除',MANUAL_REVIEW:'独立人工复核',OUT:'无形态',UNKNOWN:'证据不足',PENDING:'未覆盖'};
+function validate(r){
+ const fail=()=>{throw Error('格式、版本或分账不一致，暂停引用')};
+ if(r.schema!=='screen-result-v1'||r.rule!=='selection-rc.1'||r.orders!==false||r.run_type!=='SHADOW'||!Array.isArray(r.records)||!r.records.length||!/^[0-9a-f]{64}$/.test(r.result_id))fail();
+ const seen=new Set(), union=new Set(), c=r.coverage;
+ let done=0,pending=0;
+ for(const x of r.records){
+   if(!/^(sh|sz|bj)\d{6}$/.test(x.symbol)||seen.has(x.symbol))fail();
+   seen.add(x.symbol);
+   if(x.lanes)done++;else if(x.state==='PENDING')pending++;else if(x.state!=='UNKNOWN')fail();
+ }
+ if(seen.size!==c.total||done!==c.evaluated||pending!==c.pending||done+pending+c.unknown!==c.total)fail();
+ for(const k of ['A','B','C']){
+   const q=r.ranking[k], items=[];
+   for(const x of r.records.filter(o=>o.lanes)){
+     const a=x.lanes[k];
+     if(!a||!Object.hasOwn(labels,a.state)||a.version!==r.strategies[k]||a.plan.valid_only!==r.next_session||a.plan.orders!==false)fail();
+     if(a.state==='CANDIDATE'){
+       if(r.audit_only!==false||x.origin!=='system'||!a.pool||x.hard.length||x.downgrade.length||x.unknown.length||
+          [a.checks,x.gates,x.risk_checks].some(o=>!Object.keys(o).length||Object.values(o).some(v=>v!=='PASS'))||
+          !(a.plan.stop<a.plan.reference&&a.plan.reference<a.plan.target)||!Number.isFinite(x.factors.excess5.industry))fail();
+       items.push(x);union.add(x.symbol);
+     }
+   }
+   items.sort((x,y)=>y.factors.excess5.industry-x.factors.excess5.industry||(k==='A'?Number(y.factors.small_preference)-Number(x.factors.small_preference):0)||(x.symbol<y.symbol?-1:1));
+   if(JSON.stringify(items.map(o=>o.symbol))!==JSON.stringify(q))fail();
+ }
+ if(JSON.stringify([...union].sort())!==JSON.stringify(r.unique)||r.verdict!==(union.size?'影子候选，尚待次日触发':'暂无合适标的'))fail();
+ return r;
+}
+function add(box,tag,txt){const el=document.createElement(tag);el.textContent=txt;box.append(el);return el}
+let result=null;
+function show(){
+ const k=$('lane').value,r=result,b=$('results'),i=$('info');
+ i.replaceChildren();b.replaceChildren();if(!r)return;
+ const h=add(i,'section',''),c=r.coverage;
+ add(h,'h2',r.verdict+'　·　'+r.unique.length+' 只去重');
+ add(h,'p',r.rule+'　'+r.as_of+'　日线截至 '+r.session+'　'+(r.audit_only?'历史审查':'冻结时点影子研究'));
+ add(h,'p','范围 '+c.total+'　计算 '+c.evaluated+'　待补 '+c.pending+'　输入异常 '+c.unknown+'　'+r.strategies[k]);
+ add(h,'p','冻结排序　'+(r.ranking[k].join('　›　')||'无')+'　备选　'+r.alternative);
+ add(h,'small',r.result_id);
+ for(const x of r.records){
+   const a=x.lanes?.[k], d=add(b,'details','');
+   add(d,'summary',x.symbol+'　'+labels[a?.state||x.state]+'　'+(x.board||'')+'　'+(x.origin||'')+'　'+(x.source||''));
+   if(!a){add(d,'p',x.error||'无可用输入');continue}
+   const p=a.plan;
+   add(d,'p','参考 '+p.reference+'　失效线 '+p.stop+'　对称观察线 '+(p.target??'未知')+'　仅 '+p.valid_only+' 开盘');
+   add(d,'p','只有影子候选可检查开盘触发。研究、等待和剔除记录中的价位只用于对照。');
+   for(const [n,v] of [['硬排除',x.hard],['降级',x.downgrade],['缺证',x.unknown]])add(d,'p',n+'　'+(v.join(' / ')||'无'));
+   add(d,'pre',JSON.stringify({策略:a,准入:x.gates,风险通过:x.risk_checks,因子:x.factors,旧公式:x.legacy_formula,业务:x.business,收件:x.received,人工:x.manual_basis,基准:x.benchmarks},null,2));
+ }
+}
+$('lane').onchange=show;
+let requestId=0;
+$('file').onchange=async e=>{
+ const n=++requestId;result=null;show();
+ try{
+   const f=e.target.files[0];if(!f||f.size>64000000)throw Error('请打开 64 MB 内的回执');
+   const r=validate(JSON.parse((await f.text()).replace(/^\uFEFF/,'')));if(n!==requestId)return;
+   result=r;show();$('msg').textContent='结构与名单核对通过。仅显示冻结记录。';
+ }catch(err){if(n===requestId){result=null;show();$('msg').textContent='读取失败，暂停引用。'}}
+};
+</script></body></html>

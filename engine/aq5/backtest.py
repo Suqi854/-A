@@ -15,6 +15,7 @@ def run(code: str, strategy: str = "score", days: int = 500, threshold: float = 
     if len(rows) < 120:
         raise ValueError("历史数据不足 120 根K线")
     risk = load_settings()["risk"]
+    unresolved_t1 = []
     trades, i, start = [], 70, 70
     equity, curve = 1.0, []
     bench0 = rows[start]["close"]
@@ -39,6 +40,10 @@ def run(code: str, strategy: str = "score", days: int = 500, threshold: float = 
         entry = rows[entry_day]["open"]
         if entry >= rows[i]["close"] * (1 + market.limit_pct(code) - 0.002):
             i += 1  # 一字涨停买不进
+            continue
+        if entry_day + 1 >= len(rows) or risk["max_hold_days"] < 1:
+            unresolved_t1.append(rows[entry_day]["date"])
+            i += 1
             continue
         stop = max(entry - risk["stop_atr"] * a, entry * (1 - risk["max_stop_pct"]))
         R = entry - stop
@@ -85,6 +90,9 @@ def run(code: str, strategy: str = "score", days: int = 500, threshold: float = 
             "avg": round(sum(rets) / len(rets), 2) if rets else None, "max_dd": round(mdd * 100, 2),
             "bench": round((rows[-1]["close"] / bench0 - 1) * 100, 2), "start": rows[start]["date"],
             "end": rows[-1]["date"],
+            "unresolved_t1": unresolved_t1, "scenario_version": "legacy-t1-rc.1",
+            "evidence_level": "legacy_scenario", "execution_verified": False,
+            "assumptions": "按根计时，止损优先，简化费用。缺少逐笔先后、跌停排队与完整成交验证。",
             "verdict": verdict(len(trades), total, mdd, len(wins) / len(rets) if rets else 0)}
 
 

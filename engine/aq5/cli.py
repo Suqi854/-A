@@ -1,5 +1,6 @@
 """命令行入口（给 Claude / Codex 插件技能调用，也可以自己在终端用）。
 
+    python -B -m aq5.cli evidence request.json  离线候选筛选，独立于旧选股任务
     python -m aq5.cli market                 大盘总览
     python -m aq5.cli quote 600519 000858    实时报价
     python -m aq5.cli analyze 600519         个股分析 + 交易计划 + 主力行为
@@ -36,7 +37,7 @@ def md_analysis(a: dict) -> str:
     q, pl, mf = a["quote"], a["plan"], a["main_force"]
     L = [f"## {a['name']}（{a['code']}）现价 {_p(q.get('price'))}  {_pct(q.get('pct'))}",
          f"**评级：{a['rating']}**　综合 {a['score']}（因子 {a['fscore']} / 策略 {a['sscore']}）　"
-         f"{'模型' if a.get('prob_src') == 'model' else '经验'}估计3日上涨概率 {a['prob'] * 100:.0f}%　大盘：{a['regime']['state']}",
+         f"{'第3个完整交易日毛收益超过1%的估计概率' if a.get('prob_src') == 'model' else '经验分，未经概率校准'} {a['prob'] * 100:.0f}{'%' if a.get('prob_src') == 'model' else '分'}　大盘：{a['regime']['state']}",
          f"> {a['advice']}", "",
          "### 交易计划",
          f"- 买入区间 {_p(pl['buy_zone'][0])} ~ {_p(pl['buy_zone'][1])}",
@@ -44,10 +45,10 @@ def md_analysis(a: dict) -> str:
          f"止盈② {_p(pl['target2'])}（{_pct(pl['target2_pct'])}）　盈亏比 {pl['rr']}",
          f"- 支撑 {' / '.join(_p(x) for x in pl['supports']) or '--'}；压力 {' / '.join(_p(x) for x in pl['resistances']) or '--'}"]
     L += [f"- {r}" for r in pl["rules"]]
-    L += ["", f"### 主力行为：{mf['label']}", mf["desc"]] + [f"- {x}" for x in mf.get("evidence", [])]
+    L += ["", f"### 量价解释假设（未确认资金身份或意图） {mf['label']}", mf["desc"]] + [f"- {x}" for x in mf.get("evidence", [])]
     L += ["", "### 因子得分", "| 因子 | 得分 | 权重 |", "|---|---|---|"]
     L += [f"| {f['label']} | {f['score']:.0f} | {f['weight'] * 100:.1f}% |" for f in a["factors"]]
-    L += ["", "### 策略信号"] + ([f"- **{s['name']}**（置信 {s['conf'] * 100:.0f}%）：{s['why']}" for s in a["signals"]]
+    L += ["", "### 策略信号"] + ([f"- **{s['name']}**（规则分 {s['conf'] * 100:.0f}）：{s['why']}" for s in a["signals"]]
                                 or ["- 当前未触发买点策略"])
     L += ["", "### 看多理由"] + ([f"- {x}" for x in a["reasons"]] or ["- 暂无明显优势"])
     L += ["", "### 风险"] + ([f"- {x}" for x in a["risks"]] or ["- 暂无明显风险项"])
@@ -62,8 +63,24 @@ def md_picks(r: dict) -> str:
     items = next((x for x in (r.get("items"), r.get("picks")) if isinstance(x, list)), [])
     head = (f"## 选股结果 {r.get('date', '')} {r.get('session', '')}　扫描 {r.get('scanned')} 只 · "
             f"精评 {r.get('candidates')} 只")
+    pol=(r.get("research") or {}).get("selection") or {}
+    if pol.get("protocol")=="strict-a-v1":
+        label="报价质量阻断" if pol.get("quality_blocked") else {
+            "insufficient":"证据不足，仅观察","rejected":"准入验证未通过",
+            "passed":"准入验证通过"}.get(pol.get("status"),"状态待核")
+        head+=f"　{label}　{pol.get('reason','')}"
+        if items:
+            codes=pol.get("baseline_codes")
+            mode=pol.get("mode")
+            if (not isinstance(codes,list) or pol.get("status")!="passed" or pol.get("quality_blocked") is not False
+                or mode not in ("all_a","top1") or len(set(codes))!=len(codes)
+                or [x.get("code") for x in items]!=(codes[:1] if mode=="top1" else codes)
+                or any(x.get("tier")!="A" or x.get("eligible") is not True for x in items)):
+                return head+"\n\n榜单证据冲突，暂停引用。"
+    if type(r.get("picks")) is int and r["picks"]!=len(items):
+        return head+"\n\n数量冲突，暂停引用。"
     if not items:
-        return head + "\n\n**宁缺毋滥：本次没有达到门槛的机会，建议观望。**"
+        return head+"\n\n本场没有正式入选记录。暂无合适标的，保留研究与缺失原因。"
     L = [head, ""]
     for p in items:
         pl = p.get("plan") or p
@@ -108,6 +125,9 @@ def main(argv=None):
         print(__doc__)
         return 0
     cmd, args = argv[0], argv[1:]
+    if cmd == "evidence":
+        from .screen.__main__ import main as evaluate
+        return evaluate(args)
     if cmd == "public":
         what = args[0] if args else "latest"
         if what == "analysis":
@@ -146,8 +166,9 @@ def main(argv=None):
         from .backtest import run
         r = run(args[0], args[1] if len(args) > 1 else "score")
         r.pop("curve", None)
+        r["verdict"] += " " + r.get("assumptions", "")
         text = (f"{r['strategy_name']} 回测 {r['start']}~{r['end']}：收益 {_pct(r['total'])}（持股不动 {_pct(r['bench'])}），"
-                f"{r['n']} 笔，胜率 {r['win_rate']}，最大回撤 {r['max_dd']}%。{r['verdict']}")
+                f"{r['n']} 笔，旧情景胜率 {r['win_rate']}，最大回撤 {r['max_dd']}%。{r['verdict']}")
         return out(r, as_json, text)
     print(__doc__)
     return 1

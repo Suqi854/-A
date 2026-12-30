@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { gzipSync } = require('node:zlib');
 
 const source = readFileSync(path.join(__dirname, '../web/js/app.js'), 'utf8');
-const functions = ['sj', 'publicStrategyView', 'staticApi', 'updateMon', 'poll', 'privateStatus', 'refreshPrivate', 'unlockPrivate', 'autoUnlock', 'loadResearchPreview', 'researchRun', 'staticQuotes', 'quoteValues', 'pickRunCaption', 'shadowResearch', 'researchProgressText', 'renderResearchPreview', 'stopResearchProgress', 'readResearchStatus', 'watchResearchProgress'];
+const functions = ['sj', 'publicStrategyView', 'staticApi', 'updateMon', 'poll', 'privateStatus', 'refreshPrivate', 'unlockPrivate', 'autoUnlock', 'loadResearchPreview', 'researchRun', 'staticQuotes', 'quoteValues', 'checkedSelection', 'pickRunCaption', 'shadowResearch', 'researchProgressText', 'renderResearchPreview', 'stopResearchProgress', 'readResearchStatus', 'watchResearchProgress'];
 const app = functions.map(name => source.match(new RegExp(`^  (?:async )?function ${name}\\(.*?^  }`, 'ms'))?.[0] || '').join('\n');
 const live = source.slice(source.indexOf('  const LIVE_AGE ='), source.indexOf('  // ================================================================== F1 监控'));
 const formatters = source.slice(source.indexOf('  const esc ='), source.indexOf('  const S ='));
@@ -495,7 +495,7 @@ test('top tape contains domestic and overseas benchmark indices even with stocks
   const context=vm.createContext({STATIC:false,PHASE:{closed:['休市','muted']},S:{seen:new Set()},
     $:id=>els[id.slice(1)],esc:String,cls:()=>'',num:String,pct:String,updateBell(){}});
   const predicates=['domesticTapeIndex','overseasTapeIndex'].map(name=>source.match(new RegExp('^  const '+name+'.*$','m'))[0]);
-  vm.runInContext([...predicates,functionSource('sourceStamp'),functionSource('sourceTime'),functionSource('paintFeed'),functionSource('header')].join('\n'),context);
+  vm.runInContext([...predicates,functionSource('sourceStamp'),functionSource('sourceTime'),functionSource('paintFeed'),functionSource('checkedSelection'),functionSource('header')].join('\n'),context);
   const quote=(code,name)=>({code,name,price:10,pct:0});
   context.header({time:'2026-11-17 15:00:00',phase:'closed',
     indices:[quote('sh000016','上证50'),quote('sh600522','中天科技')],
@@ -697,4 +697,16 @@ test('strict A research, admission status and formal items are independent', () 
   Object.assign(run.research.selection,{mode:'top1',status:'passed',reason:'验证达标'});
   run.items=[{code:'sh600000'}];
   assert.match(h.context.pickRunCaption(run),/仅首名可入选.*验证通过.*正式入选 1 只/);
+});
+
+test('strict listing filter masks mismatches and preserves the source run', () => {
+  const check=harness().context.checkedSelection;
+  const selection={protocol:'strict-a-v1',mode:'top1',status:'passed',quality_blocked:false,baseline_codes:['sz001111']};
+  const run={items:[{code:'sz001111',eligible:true,tier:'A'}],picks:1,research:{selection}};
+  assert.equal(check(run).items.length,1);
+  for(const patch of [{quality_blocked:true},{mode:'observe'},{baseline_codes:[]},{status:'rejected'}]){
+    assert.equal(check({...run,research:{selection:{...selection,...patch}}}).items.length,0);
+  }
+  assert.equal(check({...run,picks:2}).items.length,0);
+  assert.equal(run.items.length,1);
 });

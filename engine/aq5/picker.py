@@ -318,7 +318,7 @@ def _run(session: str, top_n: int) -> dict:
     else:
         body = (f"扫描 {len(snap)} 只、精评 {len(evaluated)} 只，研究原榜有 "
                 f"{len(report['selection']['baseline_codes'])} 只强 A，正式入选 0 只。{policy['reason']}。")
-        db.event("pick", f"{label}：无符合条件的机会", body)
+        db.event("pick", f"{label}：本场无正式入选", body)
     notify.send(f"A量化 · {label}", body)
     STATE["last"] = {"run_id": run_id, "picks": len(out), "time": now().strftime("%H:%M:%S"),
                      "secs": round(time.time() - t0, 1)}

@@ -169,9 +169,28 @@
       note: price === null ? '暂缺可用报价' : '行情时点 ' + sourceTime(q.quote_time || q.time) +
         (q.source ? ' · ' + q.source : '') + (!comparable ? ' · 较选出暂无可比报价' : '') };
   }
+  function checkedSelection(run) {
+    const pol = run?.research?.selection;
+    if (pol?.protocol !== 'strict-a-v1' || run.reviewBlock) return run;
+    const items = run.items, base = pol.baseline_codes;
+    const stop = reviewBlock => ({...run, reviewBlock, items:[], picks:0});
+    if (pol.quality_blocked === true) return stop('报价质量阻断 · 暂停引用 · ' + (pol.reason || '数据不足'));
+    if (!Array.isArray(items) || Number.isInteger(run.picks) && run.picks !== items.length)
+      return stop('数量冲突 · 暂停引用');
+    if (!items.length) return run;
+    if (pol.status !== 'passed' || pol.quality_blocked !== false || !['all_a','top1'].includes(pol.mode) ||
+        !Array.isArray(base) || new Set(base).size !== base.length ||
+        (pol.mode === 'top1' ? 1 : base.length) !== items.length ||
+        items.some((x,i)=>!x || x.tier !== 'A' || x.eligible !== true || !x.code || x.code !== base[i]))
+      return stop('榜单证据冲突 · 暂停引用');
+    return run;
+  }
   function pickRunCaption(run) {
+    if (run.reviewBlock) return run.reviewBlock;
     const items = run.items || [], policy = run.research?.selection;
     if (policy?.protocol === 'strict-a-v1') {
+      if (policy.quality_blocked === true) return '报价质量阻断 · 暂停引用 · ' + (policy.reason || '数据不足');
+      if (Number.isInteger(run.picks) && run.picks !== items.length) return '数量冲突 · 暂停引用';
       const count = policy.tier_counts?.A ?? '待核';
       const mode = {observe:'仅观察', top1:'仅首名可入选', all_a:'强 A 榜可入选'}[policy.mode];
       const status = {insufficient:'证据不足', rejected:'验证未通过', passed:'验证通过'}[policy.status];
@@ -603,7 +622,7 @@
                    ...(ov.overseas || []).filter(q => overseasTapeIndex(q.code))];
     const html = items.map(q => `<span class="it" data-c="${q.code}"><b>${esc(q.name)}</b><span class="${cls(q.pct)}">${num(q.price)} ${pct(q.pct)}</span></span>`).join('');
     const inner = $('#tapeInner'); if (inner.dataset.h !== html) { inner.innerHTML = html + html; inner.dataset.h = html; }
-    const lr = ov.last_run;
+    const lr = checkedSelection(ov.last_run);
     const badge = $('#pickBadge');
     if (lr && lr.date === ov.time.slice(0, 10) && lr.picks > 0) { badge.hidden = false; badge.textContent = lr.picks; } else badge.hidden = true;
     // 新事件提醒
@@ -954,7 +973,7 @@
         { cls: 'c8', np: true, right: `<span class="rw" style="position:relative"><input class="in" id="wlAdd" placeholder="搜索名称/代码 加自选" autocomplete="off" style="width:170px;height:22px"><div class="suggest" id="wlSug" style="top:24px;left:0;right:auto;min-width:220px"></div></span>` })}
       ${panel('OVERSEAS <small>外围市场</small>', '<table class="t" id="ovsT"></table>', { cls: 'c4', np: true })}
       ${panel('TOP <small>涨幅榜</small>', '<div class="scroll" style="max-height:330px"><table class="t" id="topT"></table></div>', { cls: 'c4', np: true })}
-      ${panel('INFLOW <small>主力净流入榜</small>', '<div class="scroll" style="max-height:330px"><table class="t" id="inT"></table></div>', { cls: 'c4', np: true })}
+      ${panel('INFLOW <small>大单净流入榜（来源口径）</small>', '<div class="scroll" style="max-height:330px"><table class="t" id="inT"></table></div>', { cls: 'c4', np: true })}
       ${panel('FEED <small>实时动态</small>', '<div class="scroll" style="max-height:330px" id="feed"></div>', { cls: 'c4', np: true })}
     </div>`;
     if (!STATIC && $('#wlAdd')) bindWlSearch();
@@ -1081,13 +1100,13 @@
       $('#breadth').className = '';
       $('#breadth').innerHTML = `<div class="breadth-bar"><div style="width:${w(b.up)};background:var(--up)">${b.up}</div><div style="width:${w(b.flat)};background:var(--dim)">${b.flat}</div><div style="width:${w(b.down)};background:var(--down)">${b.down}</div></div>
         <div class="stat4"><div><div class="l">涨停</div><div class="v up">${b.limit_up}</div></div><div><div class="l">跌停</div><div class="v down">${b.limit_down}</div></div>
-        <div><div class="l">成交额</div><div class="v">${b.amount_yi >= 10000 ? (b.amount_yi / 10000).toFixed(2) + '万亿' : b.amount_yi + '亿'}</div></div><div><div class="l">主力净额</div><div class="v ${cls(b.main_net_yi)}">${sgn(b.main_net_yi, 1)}亿</div></div></div>
+        <div><div class="l">成交额</div><div class="v">${b.amount_yi >= 10000 ? (b.amount_yi / 10000).toFixed(2) + '万亿' : b.amount_yi + '亿'}</div></div><div><div class="l">大单净额（来源口径）</div><div class="v ${cls(b.main_net_yi)}">${sgn(b.main_net_yi, 1)}亿</div></div></div>
         <div class="dist">${b.dist.map((v, i) => `<div style="height:${(v / mx * 100).toFixed(0)}%;background:${i < 5 ? 'var(--down)' : i > 5 ? 'var(--up)' : 'var(--dim)'}"><span>${v}</span></div>`).join('')}</div>
         <div class="distl">${labels.map(l => `<span>${l}</span>`).join('')}</div>
         <div class="regime"><span class="s ${rc}">${esc(rg.state || '--')}</span><span class="hint">${esc(rg.desc || '')}<br>中位涨幅 <b class="${cls(b.median_pct)}">${pct(b.median_pct)}</b></span></div>`;
     } else if (b && b.error) $('#breadth').innerHTML = `<div class="empty">全市场快照获取失败<br><small>${esc(b.error)}</small></div>`;
     // 最新选股
-    const lr = ov.last_run, mp = $('#monPick'); mp.className = '';
+    const lr = checkedSelection(ov.last_run), mp = $('#monPick'); mp.className = '';
     const pq = (STATIC ? ov.pick_quotes : S.pq) || {};
     if (!lr) mp.innerHTML = `<div class="empty">还没有选股记录<br><br>交易日 09:26 / 14:45 自动运行<br><br><button class="btn pri" onclick="location.hash='pick'">去手动选股</button></div>`;
     else mp.innerHTML = `<div class="row"><span class="chip a">${SESSION[lr.session] || lr.session}</span><span class="mono muted">${lr.date} ${lr.finished || ''}</span><span class="sp"></span><span class="mono muted">扫描${lr.scanned}·精评${lr.candidates}</span></div>
@@ -1119,8 +1138,8 @@
     wl.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { await api('watchlist', { code: b.dataset.rm, op: 'remove' }); poll(); });
     $('#ovsT').innerHTML = `<tr><th>市场</th><th>点位</th><th>涨跌幅</th></tr>` + ov.overseas.map(q => `<tr><td class="nm">${esc(q.name)}</td><td>${num(q.price)}</td><td class="${cls(q.pct)}">${pct(q.pct)}</td></tr>`).join('');
     const rowT = r => `<tr class="click" data-c="${r.code}"><td>${star(r.code, r.name)} ${nameCell(r.name, r.code)}</td><td class="${cls(r.pct)}">${num(r.price)}</td><td class="${cls(r.pct)}">${pct(r.pct)}</td><td class="${cls(r.main_net)}">${money(r.main_net)}</td></tr>`;
-    $('#topT').innerHTML = `<tr><th>股票</th><th>现价</th><th>涨幅</th><th>主力</th></tr>` + ov.top.map(rowT).join('');
-    $('#inT').innerHTML = `<tr><th>股票</th><th>现价</th><th>涨幅</th><th>主力</th></tr>` + ov.inflow.map(rowT).join('');
+    $('#topT').innerHTML = `<tr><th>股票</th><th>现价</th><th>涨幅</th><th>大单</th></tr>` + ov.top.map(rowT).join('');
+    $('#inT').innerHTML = `<tr><th>股票</th><th>现价</th><th>涨幅</th><th>大单</th></tr>` + ov.inflow.map(rowT).join('');
     [$('#topT'), $('#inT')].forEach(t => t.querySelectorAll('[data-c]').forEach(tr => tr.onclick = () => go('anly', tr.dataset.c)));
     $('#feed').innerHTML = ov.events.length ? ov.events.map(evHtml).join('') : '<div class="empty">暂无动态</div>';
   }
@@ -1295,6 +1314,7 @@
     return info + `<div data-nc class="hint">${esc(r.baseline || '')} ${esc(r.limits || '')}</div>` + rows;
   }
   async function showRun(r) {
+    r = checkedSelection(r);
     const request = S.runRequest = {};
     const current = () => S.runRequest === request && S.run === r.id && S.page === 'pick';
     const m = r.market || {}, br = m.breadth || {}, rg = m.regime || {};
@@ -1303,7 +1323,7 @@
       const pl = { stop: p.stop, target1: p.target1, target2: p.target2 };
       return `<div class="pick${foldPicks ? ' fold' : ''}"><div class="hd" data-tg>${p.tier ? `<span class="tier t${p.tier}" title="${TIER[p.tier]}">${p.tier}</span><span class="muted mono" style="margin-right:6px">#${p.rank}</span>` : ''}<span class="nm">${esc(p.name)}</span><span class="cd">${short(p.code)}</span></div>
         <div class="score"><b>${num(p.score, 1)}</b></div>
-        <div class="row mono livep" data-lp="${p.code}" data-base="${p.price}" data-selected="${esc(r.finished ? r.date + ' ' + r.finished : '')}" style="margin-top:6px"><span class="muted">现价</span><b class="lpx">--</b><b class="lpc">--</b><span class="muted">较选出</span><b class="lps">--</b></div><div class="hint mono lpt" style="margin-top:3px">等待报价</div><div class="hint pk-score-note" style="font-size:10px">综合评分 · ${p.prob_src === 'model' ? '3日毛收益&gt;1%估计' : '旧版／经验分'} ${probability(p.prob)}${p.eligible === false ? ' · 仅观察' : ''}</div>
+        <div class="row mono livep" data-lp="${p.code}" data-base="${p.price}" data-selected="${esc(r.finished ? r.date + ' ' + r.finished : '')}" style="margin-top:6px"><span class="muted">现价</span><b class="lpx">--</b><b class="lpc">--</b><span class="muted">较选出</span><b class="lps">--</b></div><div class="hint mono lpt" style="margin-top:3px">等待报价</div><div class="hint pk-score-note" style="font-size:10px">综合评分 · ${p.prob_src === 'model' ? '3日毛收益&gt;1%估计' : '旧版／经验分'} ${p.prob_src === 'model' ? probability(p.prob) : p.prob == null ? '--' : num(p.prob*100,0)+'分'}${p.eligible === false ? ' · 仅观察' : ''}</div>
         <div class="pk-foot row"><span class="chip ${p.industry ? 'c' : ''} pk-mini">${esc(p.industry || (p.strategies[0] || {}).name || '')}</span><span class="sp"></span><button class="btn sm pk-tg" data-tg>${foldPicks ? '展开说明 ▾' : '收起 ▴'}</button><button class="btn sm pri" data-a="${p.code}">分析 ›</button></div>
         <div class="pk-body"><div class="row" style="margin-top:6px">${p.industry ? `<span class="chip c">${esc(p.industry)}</span>` : ''}${p.strategies.slice(0, 3).map(s => `<span class="chip a">${esc(s.name)}</span>`).join('')}</div>
         <div class="plan"><div><div class="l">选出价</div><div class="v">${num(p.price)}</div></div>
@@ -1580,7 +1600,7 @@
         <span class="px ${cls(q.pct)}" id="aPx">${num(q.price)}</span><span class="ch ${cls(q.pct)}" id="aCh">${sgn(q.chg)} ${pct(q.pct)}</span><span class="sp"></span>
         <span class="hint mono" id="aQuoteTime">行情时点 ${esc(sourceTime(q.quote_time || q.time))}</span>${Object.hasOwn(a,'breadth_asof') ? `<span class="hint mono">大盘广度 ${a.breadth_asof ? esc(sourceTime(a.breadth_asof)) : '待同步'}</span>` : ''}<button class="btn rw" id="aWl">${inWl ? '已自选' : '+ 自选'}</button><button class="btn buy rw" id="aBuy">模拟买入</button><button class="btn sell rw" id="aSell">模拟卖出</button><button class="btn rw" id="aBt">回测</button></div>
         <div class="qgrid"><div><span>今开</span>${num(q.open)}</div><div><span>最高</span><b class="up">${num(q.high)}</b></div><div><span>最低</span><b class="down">${num(q.low)}</b></div><div><span>昨收</span>${num(q.prev)}</div>
-          <div><span>量比</span>${num(q.vr)}</div><div><span>换手</span>${num(q.turnover)}%</div><div><span>成交额</span>${money(q.amount)}</div><div><span>主力净额</span><b class="${cls(q.main_net)}">${money(q.main_net)}</b></div>
+          <div><span>量比</span>${num(q.vr)}</div><div><span>换手</span>${num(q.turnover)}%</div><div><span>成交额</span>${money(q.amount)}</div><div><span>大单净额（来源口径）</span><b class="${cls(q.main_net)}">${money(q.main_net)}</b></div>
           <div><span>市盈</span>${num(q.pe, 1)}</div><div><span>市净</span>${num(q.pb)}</div><div><span>总市值</span>${num(q.mcap, 0)}亿</div><div><span>流通</span>${num(q.fmcap, 0)}亿</div>
           <div><span>涨停</span>${num(q.up_limit)}</div><div><span>跌停</span>${num(q.dn_limit)}</div><div><span>大盘</span>${esc(a.regime.state)}${a.market && a.market.label ? ` · <b class="${a.market.risk_off ? 'down' : 'amber'}">${esc(a.market.label)}</b>` : ''}</div><div class="${a.sector ? 'click' : ''}" id="aSec"><span>行业</span>${a.sector ? `${esc(a.sector.name)} <b style="color:${secCol(a.sector.score)}">${num(a.sector.score, 0)}</b><small class="muted"> ${a.sector.rank}/${a.sector.total}</small>` : '--'}</div></div></div>
       ${panel('SIGNAL <small>今日信号 · 进出场 / 做T / 止盈止损 / 加减仓</small>', '<div id="sigBox" class="loading">载入</div>', { cls: 'c12', right: '<div class="seg" id="sigPh"></div><button class="btn sm rw" id="sigRe">重新分析</button>' })}
@@ -1594,8 +1614,8 @@
       <div class="c4" style="display:flex;flex-direction:column;gap:10px">
         ${panel('ORDER BOOK <small>五档 · 内外盘 · 委比</small>', '<div id="obBox"></div>', { np: false })}
         ${panel('VERDICT <small>综合结论</small>', `<div class="big-score">${ring(a.score, tone)}<div><div class="rating" style="color:${tone}">${esc(a.rating)}</div>
-          <div class="hint mono" style="margin-top:6px">因子 ${num(a.fscore, 0)} · 策略 ${num(a.sscore, 0)}</div><div class="hint mono">${a.prob_src === 'model' ? '模型估计3日毛收益&gt;1%的概率' : '经验分（未经概率校准）'} <b class="amber">${probability(a.prob)}</b></div></div></div>
-          <p id="aDecisionAdvice" style="margin:10px 0 0">${esc(a.advice)}</p>${a.prob_src !== 'model' ? '<p class="hint" style="margin:4px 0 0">※ 样本积累到200个后会自动训练概率模型，届时概率经过历史检验。</p>' : ''}`)}
+          <div class="hint mono" style="margin-top:6px">因子 ${num(a.fscore, 0)} · 策略 ${num(a.sscore, 0)}</div><div class="hint mono">${a.prob_src === 'model' ? '模型估计3日毛收益&gt;1%的概率' : '经验分（未经概率校准）'} <b class="amber">${a.prob_src === 'model' ? probability(a.prob) : a.prob == null ? '--' : num(a.prob*100,0)+'分'}</b></div></div></div>
+          <p id="aDecisionAdvice" style="margin:10px 0 0">${esc(a.advice)}</p>${a.prob_src !== 'model' ? '<p class="hint" style="margin:4px 0 0">经验分没有胜率含义。模型标签和验证状态以对应批次回执为准。</p>' : ''}`)}
         ${panel('PLAN <small>交易计划</small>', `<div class="plan" style="margin-top:0"><div><div class="l">买入区间</div><div class="v">${num(pl.buy_zone[0])}~${num(pl.buy_zone[1])}</div></div>
             <div><div class="l">止损</div><div class="v down">${num(pl.stop)}</div><div class="p down">${pct(pl.stop_pct, 1)}</div></div>
             <div><div class="l">${a.fusion ? '目标下沿' : '止盈①'}</div><div class="v up" id="aTarget" ${a.fusion ? 'role="button" tabindex="0" aria-label="查看并确认研究目标"' : ''}>${num(pl.target1)}</div><div class="p up">${pct(pl.target1_pct, 1)}</div></div>
@@ -1604,13 +1624,13 @@
           <div class="row hint mono" style="margin-top:4px"><span>支撑 <b class="down">${pl.supports.map(x => num(x)).join(' / ') || '--'}</b></span><span>压力 <b class="up">${pl.resistances.map(x => num(x)).join(' / ') || '--'}</b></span></div>
           <ul class="why">${pl.rules.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`)}
       </div>
-      ${panel('SMART MONEY <small>主力行为 · ' + (mf.has_flow ? '资金流+量价' : '仅量价') + '</small>', `<div class="mf"><div class="row"><span class="lab ${mfc}">${esc(mf.label)}</span><span class="sp"></span>${mf.main5_yi != null ? `<span class="mono hint">5日 <b class="${cls(mf.main5_yi)}">${sgn(mf.main5_yi)}亿</b> · 10日 <b class="${cls(mf.main10_yi)}">${sgn(mf.main10_yi)}亿</b> · 20日 <b class="${cls(mf.main20_yi)}">${sgn(mf.main20_yi)}亿</b></span>` : ''}</div>
+      ${panel('SMART MONEY <small>量价解释假设 · ' + (mf.has_flow ? '资金流+量价' : '仅量价') + '</small>', `<div class="mf"><div class="row"><span class="lab ${mfc}">${esc(mf.label)}</span><span class="sp"></span>${mf.main5_yi != null ? `<span class="mono hint">5日 <b class="${cls(mf.main5_yi)}">${sgn(mf.main5_yi)}亿</b> · 10日 <b class="${cls(mf.main10_yi)}">${sgn(mf.main10_yi)}亿</b> · 20日 <b class="${cls(mf.main20_yi)}">${sgn(mf.main20_yi)}亿</b></span>` : ''}</div>
           <p style="margin:6px 0">${esc(mf.desc)}</p>
           ${mf.phases ? `<div class="phases">${mf.phases.map(ph => `<span class="${ph === mf.phase ? 'on' : ''}">${ph}</span>`).join('<i>›</i>')}</div>` : ''}
           ${(mf.tags || []).map(t => `<div class="fbar" title="${esc(t.why)}"><span style="width:auto">${esc(t.label)}</span><div class="bar"><i style="width:${t.score}%;background:${t.tone === 'up' ? 'var(--up)' : t.tone === 'down' ? 'var(--down)' : 'var(--amber)'}"></i></div><span class="mono">${t.score}</span></div><div class="hint" style="margin:-3px 0 4px">${esc(t.why)}</div>`).join('')}
           <ul class="why">${mf.evidence.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
           ${a.flows.length ? `<div class="flowbars">${a.flows.map(f => `<div title="${f.date} ${money(f.main)}"><i style="${f.main >= 0 ? `bottom:50%;height:${(f.main / maxF * 50).toFixed(1)}%;background:var(--up)` : `top:50%;height:${(-f.main / maxF * 50).toFixed(1)}%;background:var(--down)`}"></i></div>`).join('')}</div>
-          <div class="hint mono" style="display:flex;justify-content:space-between"><span>${a.flows[0].date.slice(5)}</span><span>近20日主力净额</span><span>${a.flows[a.flows.length - 1].date.slice(5)}</span></div>` : ''}`, { cls: 'c4' })}
+          <div class="hint mono" style="display:flex;justify-content:space-between"><span>${a.flows[0].date.slice(5)}</span><span>近20日大单净额（来源口径）</span><span>${a.flows[a.flows.length - 1].date.slice(5)}</span></div>` : ''}`, { cls: 'c4' })}
       ${panel('FACTORS <small>多维度因子</small>', a.factors.map(f => `<div class="fbar" title="${esc(f.explain + '\n公式：' + (f.formula || ''))}"><span>${f.label}</span><div class="bar"><em></em><i style="width:${f.score}%;background:${f.score >= 60 ? 'var(--up)' : f.score < 40 ? 'var(--down)' : 'var(--amber)'}"></i></div><span class="mono">${num(f.score, 0)}</span></div>`).join('') +
         `<div class="hint" style="margin-top:6px">每根条 = 0~100 分，中线 = 50。权重 v${a.weights_ver}，会随实战结果自动迭代（见「迭代」页）。</div>
           <details class="fx"><summary>查看全部公式</summary>${a.factors.map(f => `<div><b>${f.label}</b>（权重 ${num(f.weight * 100, 1)}%）：<code>${esc(f.formula || '')}</code></div>`).join('')}<div><b>综合</b>：<code>${esc(a.composite || '')}</code></div></details>`, { cls: 'c4' })}
@@ -2131,7 +2151,7 @@
           <details class="fx"><summary>查看每个策略的数学条件</summary>${L.strategies.map(s => `<div><b>${esc(s.name)}</b>：<code>${esc(s.formula || '')}</code></div>`).join('')}
           <div><b>权重迭代</b>：<code>目标权重ᵢ = 默认权重ᵢ·clip(1 + 4·ICᵢ, 0.3, 2)；新权重 = (1−αᵢ)·旧 + αᵢ·目标，αᵢ = clip(0.2 + 0.3·|IRᵢ|, 0.2, 0.5)，限制 2%~30% 后归一化；ICᵢ = Σ wₜ·Spearman(因子ᵢ, 收益) / Σ wₜ，wₜ = 0.5^(天数/15)，3日收益未出时用1日收益×0.6</code></div>
           <div><b>策略权重</b>：<code>胜率' = (胜率·n + 0.5·4)/(n + 4)；均值' = 均值·n/(n + 6)；w = clip(0.5 + 胜率' + 均值'/5, 0.5, 1.5)；n 为时间衰减后的有效样本数</code></div>
-          <div><b>概率模型</b>：<code>P(3日上涨) = σ(β₀ + Σβᵢ·因子ᵢ + Σγⱼ·策略ⱼ)，按时间切分检验 AUC ≥ 0.55 才启用</code></div></details>`, { cls: 'c4' })}
+          <div><b>概率模型</b>：<code>P(选出后第3个完整交易日收盘毛收益超过1%) = σ(β₀ + Σβᵢ·因子ᵢ + Σγⱼ·策略ⱼ)，按时间切分检验 AUC ≥ 0.55 才启用</code></div></details>`, { cls: 'c4' })}
       ${panel('SESSIONS <small>分场次策略迭代 · 早盘 / 尾盘 / 手动</small>', (() => { const bs = (strat && strat._by_session) || {}; const names = Object.fromEntries(L.strategies.map(x => [x.id, x.name]));
           const sess = [['auction', '竞价选股'], ['close', '尾盘选股'], ['manual', '手动']];
           const rows = L.strategies.map(st => `<tr><td class="l">${esc(st.name)}</td>${sess.map(([k]) => { const x = (bs[k] || {})[st.id]; return x ? `<td>${x.n}</td><td class="${x.win >= 0.5 ? 'up' : 'down'}">${num(x.win * 100, 0)}%</td><td class="amber">${num(x.weight, 2)}</td>` : '<td class="muted">0</td><td>--</td><td class="muted">1.00</td>'; }).join('')}</tr>`).join('');
